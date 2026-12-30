@@ -7,12 +7,13 @@ import subprocess
 import sys
 
 from bridge_common import BridgeError
-from mac.policy import reply_timeout
+from mac.policy import NATIVE_SECONDS, reply_timeout
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path(os.environ.get('SKYDIVE_STATE_DIR', str(Path.home() / '.local/state/skydive-mcp'))).resolve()
 SOCKET = STATE / 'mac.sock'
 MAX_PACKET = 64 * 1024 * 1024
+HELPER_START_SECONDS = NATIVE_SECONDS['terminate'] + 5
 
 
 async def call_backend(action, **fields):
@@ -51,7 +52,9 @@ async def ensure_helper():
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True, close_fds=True,
     )
-    for _ in range(40):
+    # Restart recovery may spend a full termination timeout on an expired task
+    # before opening the socket. Give it time to become reachable.
+    for _ in range(HELPER_START_SECONDS * 10):
         await asyncio.sleep(.1)
         try:
             return await call_backend('health')

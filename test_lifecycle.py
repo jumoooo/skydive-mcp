@@ -1,11 +1,10 @@
 """Deterministic boundary tests; never control a live desktop."""
-import asyncio
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import server as bridge
@@ -164,6 +163,84 @@ sys.exit(1)
             await bridge.skydive_run(' ', 300)
         with self.assertRaises(ToolError):
             await bridge.skydive_run('test', 10)
+        self.assertIsNone(self.store.read())
+
+    async def test_failed_helper_start_can_be_cancelled_without_starting_it_again(self):
+        unavailable = bridge.BridgeError('Missing client configuration', 'configuration_error')
+        start = AsyncMock(side_effect=unavailable)
+        backend = AsyncMock(side_effect=unavailable)
+        with patch.object(bridge, 'ensure_helper', start), patch.object(bridge, 'call_backend', backend):
+            failed = await bridge.skydive_run('authorized test')
+            self.assertFalse(failed['ok'])
+            cancelled = await bridge.skydive_cancel(failed['task']['task_id'])
+        self.assertTrue(cancelled['ok'], cancelled)
+        self.assertIsNone(self.store.read())
+        self.assertEqual(start.await_count, 1)
+        self.assertTrue(all(call.args == ('health',) for call in backend.await_args_list))
+
+    async def test_begin_intent_is_persisted_before_a_lost_begin_response(self):
+        async def backend(action, **fields):
+            self.assertEqual(action, 'begin')
+            self.assertTrue(self.store.read().get('begin_attempted'))
+            raise bridge.BridgeError('Lost begin response')
+        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_backend', backend):
+            failed = await bridge.skydive_run('authorized test')
+        with patch.object(bridge, 'ensure_helper', AsyncMock(side_effect=bridge.BridgeError('unavailable'))):
+            cancelled = await bridge.skydive_cancel(failed['task']['task_id'])
+        self.assertFalse(cancelled['ok'])
+        self.assertIsNotNone(self.store.read())
+
+    async def test_failed_storage_sync_prevents_starting_the_helper(self):
+        start = AsyncMock()
+        with patch.object(bridge, 'ensure_helper', start), patch.object(os, 'fsync', side_effect=OSError('disk failure')):
+            with self.assertRaises(OSError):
+                await bridge.skydive_run('authorized test')
+        start.assert_not_called()
+
+    async def test_legacy_setup_failure_keeps_conservative_recovery(self):
+        self.store.save({'task_id': 'a', 'submission_attempted': False})
+        with patch.object(bridge, 'ensure_helper', AsyncMock(side_effect=bridge.BridgeError('unavailable'))):
+            result = await bridge.skydive_cancel('a')
+        self.assertFalse(result['ok'])
+        self.assertIsNotNone(self.store.read())
+
+    async def test_cancelling_unstarted_task_preserves_another_remote_session(self):
+        self.store.save({'task_id': 'a', 'begin_attempted': False, 'submission_attempted': False})
+        backend = AsyncMock(return_value={'ok': True, 'session': {'task_id': 'other', 'phase': 'ready'}})
+        with patch.object(bridge, 'call_backend', backend), patch.object(bridge, 'ensure_helper', AsyncMock()) as start:
+            result = await bridge.skydive_cancel('a')
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['task']['helper_cleanup'], 'other_session_preserved')
+        backend.assert_awaited_once_with('health')
+        start.assert_not_called()
+
+    async def test_submission_sync_failure_retains_reservation_without_sending(self):
+        calls = []
+        async def backend(action, **fields):
+            calls.append(action)
+            return {'session': {'task_id': fields['task_id'], 'owned': True}}
+        real_sync = os.fsync
+        synced = 0
+        def sync(descriptor):
+            nonlocal synced
+            synced += 1
+            if synced == 5:  # File + directory for initial state and begin intent precede submission.
+                raise OSError('disk failure before submission')
+            real_sync(descriptor)
+        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_backend', backend), \
+                patch.object(os, 'fsync', sync):
+            result = await bridge.skydive_run('authorized test')
+        self.assertFalse(result['ok'])
+        self.assertEqual(calls, ['begin'])
+        self.assertIsNotNone(self.store.read())
+
+    async def test_transport_shutdown_oserror_does_not_undo_confirmed_app_cleanup(self):
+        self.store.save({'task_id': 'a', 'submission_attempted': True})
+        with patch.object(bridge, 'ensure_helper', AsyncMock(return_value={'session': {'task_id': 'a', 'phase': 'closed'}})), \
+                patch.object(bridge, 'call_backend', AsyncMock(side_effect=OSError('shutdown connection lost'))):
+            result = await bridge.skydive_cancel('a')
+        self.assertTrue(result['ok'])
+        self.assertIn('connection lost', result['task']['helper_cleanup'])
         self.assertIsNone(self.store.read())
 
 

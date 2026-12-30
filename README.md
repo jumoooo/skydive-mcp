@@ -89,6 +89,7 @@ Both platforms have the same five tools.
 - A successful `skydive_run` means the text was submitted, not that the work is done. The client judges the result from the screen or a file.
 - Only one task can be open at a time. If it is unclear whether a request was sent, the server does not send it again.
 - Cancelling does not undo changes Skydive has already made.
+- If helper setup failed before an app-start request, cancellation releases that reservation without repeating the failed startup. If an app-start or submission response was lost, recovery still checks the helper before releasing the reservation.
 
 ## Windows and Mac differences
 

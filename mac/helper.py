@@ -19,20 +19,12 @@ import time
 
 from bridge_common import BridgeError
 from mac.policy import NATIVE_DEFAULT, NATIVE_SECONDS
+from state_files import save_json as save
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_REQUEST = 128 * 1024
 CLEANUP_RETRY_SECONDS = 30
-
-
-def save(path, data):
-    temp = path.with_suffix('.tmp')
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, 'w') as stream:
-        json.dump(data, stream)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temp, path)
+IDLE_SECONDS = 60
 
 
 def native(action, timeout=20, **fields):
@@ -215,15 +207,19 @@ def serve(root):
         controller = Controller(root)
         controller.enforce_lease()
         controller.stopping = False  # Stay reachable so the caller can read a recovery result.
-        started = time.monotonic()
+        last_request = time.monotonic()
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(endpoint))
             listener.listen(4)
             listener.settimeout(.25)
             try:
-                while not controller.stopping and time.monotonic() - started < 1800:
+                while not controller.stopping:
                     controller.enforce_lease()
                     if controller.stopping:
+                        break
+                    # An idle helper may stop, but its age must never shorten a
+                    # task lease or abandon a failed cleanup that needs retrying.
+                    if not controller.active() and time.monotonic() - last_request >= IDLE_SECONDS:
                         break
                     try:
                         connection, _ = listener.accept()
@@ -247,6 +243,7 @@ def serve(root):
                             connection.sendall(json.dumps(result).encode() + b'\n')
                         except OSError:
                             pass  # Caller gone: retain state and enforce the lease.
+                        last_request = time.monotonic()
             finally:
                 try:
                     controller.close('helper_exit')
