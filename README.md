@@ -41,6 +41,27 @@ If "Saved" does not appear, Claude Code can look at the capture, fix the code ag
 The server itself does not know whether the work succeeded. That is why the request says what success looks like.
 The memo app and its messages are made up for this example. To try it yourself, start with Notepad in [First use](#first-use).
 
+## How it differs from Playwright and browser tools
+
+The main difference is what they can operate. [Playwright](https://playwright.dev/) and browser extensions work with web pages. Skydive works with what is on the Windows screen, including desktop apps.
+
+| | Playwright | Browser extension, such as [Claude in Chrome](https://code.claude.com/docs/en/chrome) | Skydive through this server |
+|---|---|---|---|
+| Works on | Web pages | Web pages in your own Chrome or Edge | Apps on the Windows screen |
+| Finds things by | Page structure, such as buttons and their names | The page open in the browser | Looking at the screen |
+| Sign-in | Usually a separate browser, so you sign in there | Uses the sites you are already signed in to | Uses the apps you already have open |
+| Checking the result | Code can check it, the same way every time | The AI reads the page | The AI looks at a capture or a file |
+| Good for | Repeated web tests | One-off work on sites you are signed in to | One-off work in apps that a browser tool cannot reach |
+
+How to choose:
+
+- **It is a web page and you will repeat the check**: use Playwright.
+- **It is a web page that needs your sign-in**: use a browser extension if your setup supports it. Claude in Chrome does not support Claude Code running in WSL.
+- **It is a desktop app, or the work crosses several apps**: use Skydive.
+
+In the memo app example above, there is no web page, so Playwright and a browser extension cannot click the Save button.
+Skydive can also operate a browser window, but for web pages the other two are usually the better choice.
+
 ## Requirements
 
 - Windows with WSL. WSL must be able to run `powershell.exe` and reach the Windows drive at `/mnt/c`.
