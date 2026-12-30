@@ -6,6 +6,30 @@ A local MCP server that lets Claude Code or Codex, running in WSL, hand one task
 It drives the real app through Windows UI Automation and uses the ChatGPT/Skydive session you are already signed in to.
 This is an unofficial project. It is not affiliated with OpenAI and does not use an official Skydive API.
 
+## What it is for
+
+Claude Code and Codex in WSL can run commands and edit files, but some Windows apps can only be operated on screen.
+This server lets them hand that on-screen work to Skydive and check the result, so you do not have to copy the request into Skydive and report back yourself.
+
+It suits short tasks whose result can be seen on screen or in a file. If a command, a file edit or an API can do the job, use that instead.
+
+## How you use it
+
+You ask Claude Code or Codex in plain words. For example:
+
+> Use the skydive tools to open Notepad and type "hello from skydive". Do not save the file. Check the result in a capture before you finish.
+
+| Step | Who | What happens |
+| --- | --- | --- |
+| 1 | You | **Ask.** You say what to do, what to leave alone, and what the finished result looks like. |
+| 2 | Claude Code or Codex | **Send.** It calls `skydive_run`. The server opens Skydive and sends the request. Approve the UAC prompt if Windows shows one. |
+| 3 | Skydive | **Work.** Skydive operates the app on your screen. |
+| 4 | Claude Code or Codex | **Check.** It looks at a capture or at the file that was made. The server cannot tell whether the work is done. |
+| 5 | Claude Code or Codex | **Close.** It calls `skydive_finish` with what it saw. The server records it and closes Skydive if it opened it. |
+| 6 | Claude Code or Codex | **Report.** It tells you what was done and what it could not confirm. |
+
+The server provides steps 2 and 5 and the captures for step 4. Judging the result and reporting it are up to the client, so ask for them in your request.
+
 ## Requirements
 
 - Windows with WSL. WSL must be able to run `powershell.exe` and reach the Windows drive at `/mnt/c`.
@@ -92,10 +116,7 @@ uv sync --locked
 
 ## First use
 
-Close Skydive if it is open, then ask Claude Code or Codex something like this:
-
-> Use the skydive tools to open Notepad and type "hello from skydive". Do not save the file. Check the result in a capture before you finish.
-
+Close Skydive if it is open, then make the Notepad request from [How you use it](#how-you-use-it).
 The client should make calls in this order:
 
 ```text
