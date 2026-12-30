@@ -1,4 +1,4 @@
-[← All platforms / 전체 플랫폼](../README.md)
+[← 전체 플랫폼](../README.ko.md)
 
 [English](README.md) | [한국어](README.ko.md)
 
