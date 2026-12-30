@@ -13,22 +13,33 @@ This server lets them hand that on-screen work to Skydive and check the result, 
 
 It suits short tasks whose result can be seen on screen or in a file. If a command, a file edit or an API can do the job, use that instead.
 
-## How you use it
+## Example
 
-You ask Claude Code or Codex in plain words. For example:
+**You fixed the Save button in your memo app. Does it really work on screen?**
 
-> Use the skydive tools to open Notepad and type "hello from skydive". Do not save the file. Check the result in a capture before you finish.
+Say you are building a small memo app for Windows, and its Save button did nothing.
+Claude Code fixed the code and the tests pass. Whether the button works on screen is only known by opening the app and clicking it.
 
-| Step | Who | What happens |
-| --- | --- | --- |
-| 1 | You | **Ask.** You say what to do, what to leave alone, and what the finished result looks like. |
-| 2 | Claude Code or Codex | **Send.** It calls `skydive_run`. The server opens Skydive and sends the request. Approve the UAC prompt if Windows shows one. |
-| 3 | Skydive | **Work.** Skydive operates the app on your screen. |
-| 4 | Claude Code or Codex | **Check.** It looks at a capture or at the file that was made. The server cannot tell whether the work is done. |
-| 5 | Claude Code or Codex | **Close.** It calls `skydive_finish` with what it saw. The server records it and closes Skydive if it opened it. |
-| 6 | Claude Code or Codex | **Report.** It tells you what was done and what it could not confirm. |
+**Without this server**, you type a memo, click the button, and describe what happened to Claude Code.
 
-The server provides steps 2 and 5 and the captures for step 4. Judging the result and reporting it are up to the client, so ask for them in your request.
+**With this server**, you ask once:
+
+> The fixed memo app is open on my screen. Use the skydive tools to type "Buy milk" and click Save. Check in a capture that "Saved" appears, and tell me. Leave other windows alone.
+
+Then:
+
+1. Claude Code sends the request to Skydive. If Windows shows an approval prompt, you approve it.
+2. Skydive types the memo and clicks Save while you watch.
+3. Claude Code captures the memo app window and looks for "Saved".
+4. Claude Code records what it saw and closes Skydive.
+5. Claude Code tells you the result:
+
+> I typed "Buy milk" and clicked Save, and "Saved" appeared. I did not check the contents of the saved file.
+
+If "Saved" does not appear, Claude Code can look at the capture, fix the code again, and repeat the check.
+
+The server itself does not know whether the work succeeded. That is why the request says what success looks like.
+The memo app and its messages are made up for this example. To try it yourself, start with Notepad in [First use](#first-use).
 
 ## Requirements
 
@@ -116,7 +127,10 @@ uv sync --locked
 
 ## First use
 
-Close Skydive if it is open, then make the Notepad request from [How you use it](#how-you-use-it).
+Close Skydive if it is open, then ask Claude Code or Codex something like this:
+
+> Use the skydive tools to open Notepad and type "hello from skydive". Do not save the file. Check the result in a capture before you finish.
+
 The client should make calls in this order:
 
 ```text
