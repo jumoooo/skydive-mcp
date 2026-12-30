@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from bridge_common import BridgeError
+from mac.policy import reply_timeout
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path(os.environ.get('SKYDIVE_STATE_DIR', str(Path.home() / '.local/state/skydive-mcp'))).resolve()
@@ -26,7 +27,7 @@ async def call_backend(action, **fields):
     try:
         writer.write(json.dumps({'action': action, **fields}).encode() + b'\n')
         await writer.drain()
-        response = await asyncio.wait_for(reader.readline(), 65)
+        response = await asyncio.wait_for(reader.readline(), reply_timeout(action))
         result = json.loads(response)
     except (OSError, TimeoutError, ValueError) as exc:
         raise BridgeError('macOS bridge interrupted; outcome unknown. Inspect status, never resend.') from exc

@@ -2,15 +2,16 @@
 import asyncio
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from bridge_common import BridgeError
 from mac.helper import Controller, save
 from mac.policy import chunks, region, validate_prompt
-from mac import bridge
+from mac import bridge, native
 
 TASK = 'a' * 32
 
@@ -36,8 +37,8 @@ class SupervisorTests(unittest.TestCase):
             raise BridgeError('Outcome uncertain')
         return {'ok': True}
 
-    def begin(self):
-        return self.controller.request({'action': 'begin', 'task_id': TASK, 'ttl_seconds': 30})
+    def begin(self, ttl=30):
+        return self.controller.request({'action': 'begin', 'task_id': TASK, 'ttl_seconds': ttl})
 
     def test_owned_process_is_closed_at_lease_and_identity_is_forwarded(self):
         self.begin()
@@ -76,13 +77,62 @@ class SupervisorTests(unittest.TestCase):
         recovered.close('failed')
         self.assertEqual(self.calls[-1][0], 'terminate')
 
-    def test_no_receipt_does_not_claim_cleanup_or_terminate_an_unknown_app(self):
-        self.controller.session = {'task_id': TASK, 'phase': 'starting', 'launch_attempted': True, 'expires_epoch': 130, 'owned': None}
-        self.controller.persist()
+    def failing_begin(self, attempted):
+        def native(action, **fields):
+            self.calls.append((action, fields))
+            if action == 'begin':
+                if attempted:
+                    save(Path(fields['receipt']).with_suffix('.attempt'), {})
+                raise BridgeError('Native helper failed.')
+            return {'ok': True}
+        self.controller = Controller(self.root, invoke=native, clock=lambda: self.now)
         with self.assertRaises(BridgeError):
-            self.controller.close('failed')
-        self.assertEqual(self.calls, [])
-        self.assertNotEqual(self.controller.session['phase'], 'closed')
+            self.begin()
+
+    def test_begin_failure_before_launch_releases_the_reservation(self):
+        self.failing_begin(attempted=False)
+        self.controller.request({'action': 'end', 'task_id': TASK, 'reason': 'cancelled'})
+        self.assertEqual(self.controller.session['phase'], 'closed')
+        self.assertEqual(self.controller.session['cleanup'], 'no_launch_attempted')
+        self.assertNotIn('warning', self.controller.session)
+        self.assertNotIn('terminate', [a for a, _ in self.calls])
+
+    def test_launch_without_receipt_releases_with_warning_and_never_terminates(self):
+        self.failing_begin(attempted=True)
+        self.controller.request({'action': 'end', 'task_id': TASK, 'reason': 'cancelled'})
+        self.assertEqual(self.controller.session['phase'], 'closed')
+        self.assertEqual(self.controller.session['cleanup'], 'launch_unconfirmed')
+        self.assertIn('may still be open', self.controller.session['warning'])
+        self.assertNotIn('terminate', [a for a, _ in self.calls])
+
+    def test_failed_begin_cannot_be_submitted(self):
+        self.failing_begin(attempted=True)
+        with self.assertRaises(BridgeError):
+            self.controller.request({'action': 'run', 'task_id': TASK, 'prompt': 'Open Clock'})
+        self.assertNotIn('run', [a for a, _ in self.calls])
+
+    def test_expired_cleanup_failure_keeps_helper_reachable_and_cancel_can_retry(self):
+        self.begin()
+        self.now = 131
+        self.fail = 'terminate'
+        self.controller.enforce_lease()
+        self.controller.enforce_lease()  # Retries are spaced out, not made on every loop pass.
+        self.assertEqual([a for a, _ in self.calls].count('terminate'), 1)
+        self.assertFalse(self.controller.stopping)
+        self.assertTrue(self.controller.active())
+        health = self.controller.request({'action': 'health'})
+        self.assertIn('uncertain', health['session']['cleanup_error'])
+        self.fail = None  # The user closed the app, for example.
+        self.controller.request({'action': 'end', 'task_id': TASK, 'reason': 'cancelled'})
+        self.assertEqual(self.controller.session['cleanup'], 'owned_process_exited')
+        self.assertNotIn('cleanup_error', self.controller.session)
+
+    def test_begin_time_budget_fits_the_client_wait(self):
+        self.begin(ttl=1800)
+        spent = sum(fields['timeout'] for action, fields in self.calls if action in ('preflight', 'begin', 'prepare'))
+        self.assertLess(spent, bridge.reply_timeout('begin'))
+        self.controller.request({'action': 'inspect', 'task_id': TASK})
+        self.assertLess(self.calls[-1][1]['timeout'], bridge.reply_timeout('inspect'))
 
     def test_native_timeout_cannot_extend_the_lease(self):
         self.begin()
@@ -170,10 +220,41 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 await listener.wait_closed()
 
 
+class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_succeeds_through_a_new_helper_after_expiry_without_receipt(self):
+        import server
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            save(root / 'mac-session.json', {'task_id': TASK, 'phase': 'starting', 'owned': None,
+                                             'expires_epoch': 1, 'launch_attempted': True})
+            store = server.Store(root)
+            store.save({'task_id': TASK, 'phase': 'needs_review', 'submission_attempted': False})
+            helper = subprocess.Popen([sys.executable, '-m', 'mac.helper', '--state', folder], cwd=bridge.ROOT,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(100):
+                    if (root / 'mac.sock').exists():
+                        break
+                    await asyncio.sleep(.05)
+                await asyncio.sleep(.6)  # A helper that quits after recovery would be gone by now.
+                self.assertIsNone(helper.poll(), 'Helper exited before anyone could reach it.')
+                with patch.object(bridge, 'SOCKET', root / 'mac.sock'), patch.object(server, 'store', store), \
+                        patch.object(server, 'ensure_helper', lambda: bridge.call_backend('health')), \
+                        patch.object(server, 'call_backend', bridge.call_backend):
+                    result = await server.skydive_cancel(TASK)
+                self.assertTrue(result['ok'], result)
+                self.assertEqual(result['task']['cleanup']['cleanup'], 'launch_unconfirmed')
+                self.assertIsNone(store.read())
+                self.assertEqual(helper.wait(5), 0)
+            finally:
+                if helper.poll() is None:
+                    helper.kill()
+                    helper.wait()
+
+
 @unittest.skipUnless(sys.platform == 'darwin', 'Requires native macOS frameworks')
 class NativeBindingTests(unittest.TestCase):
     def test_native_api_bindings_without_permissions_or_desktop_mutations(self):
-        from mac import native
         native.frameworks()
         self.assertIsNotNone(native.signing_requirement())
         for module, names in (
@@ -190,8 +271,6 @@ class NativeBindingTests(unittest.TestCase):
 
 class NativeGuardTests(unittest.TestCase):
     def test_reused_pid_cannot_be_terminated(self):
-        from mac import native
-        from unittest.mock import MagicMock
         appkit = MagicMock()
         app = appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_.return_value
         app.isTerminated.return_value = False
@@ -204,15 +283,12 @@ class NativeGuardTests(unittest.TestCase):
             trusted.assert_not_called()
 
     def test_missing_menu_enabled_attribute_is_unknown_not_idle(self):
-        from mac import native
         composer = native.Composer.__new__(native.Composer)
         with patch.object(composer, 'menu', return_value=object()), patch.object(native, 'attr', return_value=None):
             self.assertIsNone(composer.enabled('Stop Skydive'))
             self.assertFalse(composer.idle())
 
     def test_existing_draft_is_not_overwritten_or_submitted(self):
-        from mac import native
-        from unittest.mock import MagicMock
         composer = native.Composer.__new__(native.Composer)
         quartz = MagicMock()
         quartz.CGPreflightPostEventAccess.return_value = True

@@ -3,6 +3,16 @@ import math
 import unicodedata
 from bridge_common import BridgeError
 
+# Seconds one native call may take. The remaining task lease can only shorten it.
+NATIVE_SECONDS = {'preflight': 20, 'begin': 30, 'prepare': 30, 'terminate': 10}
+NATIVE_DEFAULT = 50
+
+
+def reply_timeout(action):
+    """Seconds a client waits for the helper, longer than all native calls behind that request."""
+    calls = ('preflight', 'begin', 'prepare') if action == 'begin' else (action,)
+    return sum(NATIVE_SECONDS.get(call, NATIVE_DEFAULT) for call in calls) + 15
+
 
 def validate_prompt(text):
     # Native key-event submission has a stricter, explicitly documented envelope.

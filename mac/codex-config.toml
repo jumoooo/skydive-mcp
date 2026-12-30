@@ -2,4 +2,4 @@
 command = "/Users/YOUR_MAC_USER/skydive-mcp/.venv/bin/python"
 args = ["/Users/YOUR_MAC_USER/skydive-mcp/server.py"]
 startup_timeout_sec = 20
-tool_timeout_sec = 120
+tool_timeout_sec = 180

@@ -90,12 +90,14 @@ def preflight(reuse_existing=False):
 
 def begin(request):
     url = preflight(request.get('reuse_existing') is True)
+    from mac.helper import save
     apps = running()
     owned = not apps
     require(owned or request.get('reuse_existing') is True, 'An existing Skydive session appeared; refusing to borrow it.')
     if owned:
         # Native synchronous API returns the actual launched process. The receipt is
         # stored before composer preparation, which can fail or outlive the caller.
+        save(Path(request['receipt']).with_suffix('.attempt'), {'task_id': request['session']['task_id']})
         launch_started = time.time()
         app, error = AppKit.NSWorkspace.sharedWorkspace().launchApplicationAtURL_options_configuration_error_(url, 0, {}, None)
         require(app is not None and error is None, 'Launch failed or is uncertain.')
@@ -106,7 +108,6 @@ def begin(request):
         app = apps[0]
     trusted(app)
     value = {**identity(app), 'owned': owned, 'task_id': request['session']['task_id']}
-    from mac.helper import save
     save(Path(request['receipt']), value)
     require(owned or request.get('reuse_existing') is True, 'An existing app was returned by Launch Services; it is preserved.')
     return {'ok': True, 'identity': value}

@@ -18,9 +18,11 @@ import tempfile
 import time
 
 from bridge_common import BridgeError
+from mac.policy import NATIVE_DEFAULT, NATIVE_SECONDS
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_REQUEST = 128 * 1024
+CLEANUP_RETRY_SECONDS = 30
 
 
 def save(path, data):
@@ -66,6 +68,7 @@ class Controller:
         self.path = self.root / 'mac-session.json'
         self.session = json.loads(self.path.read_text()) if self.path.exists() else None
         self.stopping = False
+        self.cleanup_retry_at = 0
         self.recover_receipt()
 
     def persist(self):
@@ -74,10 +77,13 @@ class Controller:
     def active(self):
         return bool(self.session and self.session['phase'] != 'closed')
 
+    def receipt(self):
+        return self.root / ('mac-launch-' + self.session['task_id'] + '.json')
+
     def recover_receipt(self):
         if not self.session or self.session.get('pid'):
             return
-        receipt = self.root / ('mac-launch-' + self.session['task_id'] + '.json')
+        receipt = self.receipt()
         if receipt.exists():
             identity = json.loads(receipt.read_text())
             if identity.get('task_id') != self.session['task_id']:
@@ -92,14 +98,19 @@ class Controller:
         self.session['phase'] = 'closing'
         self.persist()
         if self.session.get('owned') is True:
-            self.invoke('terminate', session=self.session, timeout=10)
+            self.invoke('terminate', session=self.session, timeout=NATIVE_SECONDS['terminate'])
             cleanup = 'owned_process_exited'
         elif self.session.get('owned') is False:
             cleanup = 'borrowed_process_preserved'
         elif not self.session.get('launch_attempted'):
             cleanup = 'no_launch_attempted'
         else:
-            raise BridgeError('Launch outcome unknown; no ownership receipt. Inspect the Mac before recovery.')
+            # Without a receipt the session never became ready, so nothing was submitted.
+            # No process can be proven ours: terminate none, and say so.
+            cleanup = 'launch_unconfirmed'
+            self.session['warning'] = ('Skydive may still be open: a launch was attempted but not confirmed. '
+                                       'No app was terminated and nothing was submitted. Check the Mac and close Skydive yourself if needed.')
+        self.session.pop('cleanup_error', None)
         self.session.update(phase='closed', cleanup=cleanup, end_reason=reason)
         self.persist()
 
@@ -108,16 +119,28 @@ class Controller:
             self.close('lease_expired')
             self.stopping = True
 
+    def enforce_lease(self):
+        # A failed cleanup must not stop the helper: finish/cancel needs it to retry.
+        if self.clock() < self.cleanup_retry_at:
+            return
+        try:
+            self.expire()
+        except BridgeError as exc:
+            self.session['cleanup_error'] = str(exc)
+            self.persist()
+            self.cleanup_retry_at = self.clock() + CLEANUP_RETRY_SECONDS
+
     def bounded(self, action, **fields):
         remaining = self.session['expires_epoch'] - self.clock()
         if remaining <= 0:
             self.expire()
             raise BridgeError('Task lease expired.', 'lease_expired')
-        return self.invoke(action, session=self.session, timeout=min(50, remaining), **fields)
+        return self.invoke(action, session=self.session, timeout=min(NATIVE_SECONDS.get(action, NATIVE_DEFAULT), remaining), **fields)
 
     def request(self, request):
-        self.expire()
         action = request.get('action')
+        if action not in ('health', 'end'):  # These must work while an expired cleanup is failing.
+            self.expire()
         if action == 'health':
             return {'ok': True, 'status': 'ready', 'protocol': 1, 'session': self.session, 'platform': 'macos', 'experimental': True}
         if action == 'shutdown':
@@ -132,13 +155,20 @@ class Controller:
             if not re.fullmatch('[a-f0-9]{32}', task_id) or type(ttl) is not int or not 30 <= ttl <= 1800:
                 raise BridgeError('Invalid task ID or lease.')
             # Permission and app-identity checks do not launch anything.
-            self.invoke('preflight', reuse_existing=request.get('reuse_existing') is True)
+            self.invoke('preflight', reuse_existing=request.get('reuse_existing') is True, timeout=NATIVE_SECONDS['preflight'])
             self.session = {'task_id': task_id, 'phase': 'starting', 'owned': None,
                             'expires_epoch': self.clock() + ttl, 'launch_attempted': True}
             self.persist()
-            receipt = str(self.root / ('mac-launch-' + task_id + '.json'))
+            receipt = self.receipt()
             try:
-                self.bounded('begin', reuse_existing=request.get('reuse_existing') is True, receipt=receipt)
+                self.bounded('begin', reuse_existing=request.get('reuse_existing') is True, receipt=str(receipt))
+            except BridgeError:
+                # The native process has ended. It records an attempt before it launches,
+                # so no record means that nothing was launched.
+                if self.active() and not receipt.with_suffix('.attempt').exists():
+                    self.session['launch_attempted'] = False
+                    self.persist()
+                raise
             finally:
                 self.recover_receipt()
             if not self.session.get('pid'):
@@ -183,6 +213,8 @@ def serve(root):
                 raise BridgeError('Refusing to replace a non-socket state file.')
             endpoint.unlink()
         controller = Controller(root)
+        controller.enforce_lease()
+        controller.stopping = False  # Stay reachable so the caller can read a recovery result.
         started = time.monotonic()
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(endpoint))
@@ -190,13 +222,7 @@ def serve(root):
             listener.settimeout(.25)
             try:
                 while not controller.stopping and time.monotonic() - started < 1800:
-                    try:
-                        controller.expire()
-                    except BridgeError as exc:
-                        # Keep a durable failure instead of pretending cleanup succeeded.
-                        controller.session['cleanup_error'] = str(exc)
-                        controller.persist()
-                        break
+                    controller.enforce_lease()
                     if controller.stopping:
                         break
                     try:
