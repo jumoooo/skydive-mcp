@@ -258,7 +258,7 @@ class NativeBindingTests(unittest.TestCase):
         native.frameworks()
         self.assertIsNotNone(native.signing_requirement())
         for module, names in (
-            (native.AX, ['AXIsProcessTrusted', 'AXUIElementCopyAttributeValue', 'AXUIElementSetMessagingTimeout']),
+            (native.AX, ['AXIsProcessTrusted', 'AXUIElementCopyAttributeValue', 'AXUIElementSetMessagingTimeout', 'AXUIElementCreateSystemWide']),
             (native.Quartz, ['CGPreflightPostEventAccess', 'CGPreflightScreenCaptureAccess', 'CGEventPostToPid', 'CGGetActiveDisplayList']),
             (native.Security, ['SecCodeCopyGuestWithAttributes', 'SecCodeCheckValidity', 'SecStaticCodeCheckValidity']),
         ):
@@ -296,6 +296,141 @@ class NativeGuardTests(unittest.TestCase):
             with self.assertRaises(BridgeError):
                 composer.submit('Open Clock')
             post.assert_not_called()
+
+class NativeTimingTests(unittest.TestCase):
+    """Simulated Apple APIs and clock. Nothing here proves behaviour on a real Mac."""
+    def setUp(self):
+        self.now = 0.0
+        self.ax = MagicMock(kAXErrorAttributeUnsupported=-25205, kAXErrorNoValue=-25212, kAXErrorCannotComplete=-25204)
+        self.quartz = MagicMock()
+        self.appkit = MagicMock()
+        patches = [patch.object(native, 'AX', self.ax, create=True), patch.object(native, 'Quartz', self.quartz, create=True),
+                   patch.object(native, 'AppKit', self.appkit, create=True), patch.object(native, 'CoreFoundation', MagicMock(), create=True),
+                   patch.object(native, 'pause', self.advance), patch.object(native.time, 'monotonic', lambda: self.now)]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def composer(self, owned=True):
+        composer = native.Composer.__new__(native.Composer)
+        composer.session, composer.app, composer.root = {'pid': 1, 'owned': owned}, MagicMock(), object()
+        return composer
+
+    def test_transient_ax_error_is_retried(self):
+        self.ax.AXUIElementCopyAttributeValue.side_effect = [(-25204, None), (-25204, None), (0, 'value')]
+        self.assertEqual(native.attr(object(), 'AXValue'), 'value')
+
+    def test_persistent_and_other_ax_errors_fail_after_bounded_reads(self):
+        for code, reads in ((-25204, 3), (-25202, 1)):
+            self.ax.AXUIElementCopyAttributeValue.reset_mock()
+            self.ax.AXUIElementCopyAttributeValue.return_value = (code, None)
+            with self.assertRaises(BridgeError):
+                native.attr(object(), 'AXValue')
+            self.assertEqual(self.ax.AXUIElementCopyAttributeValue.call_count, reads)
+
+    def test_prepare_waits_for_launch_and_retries_reads_only_until_its_deadline(self):
+        composer = self.composer()
+        composer.app.isFinishedLaunching.side_effect = lambda: self.now >= 3
+        def read(*_):
+            self.assertGreaterEqual(self.now, 3)
+            return (-25204, None)
+        self.ax.AXUIElementCopyAttributeValue.side_effect = read
+        with patch.object(native, 'target'), self.assertRaises(BridgeError):
+            composer.prepare()
+        self.assertGreater(self.now, 10)
+        self.assertLess(self.now, 20)
+        # The longer startup allowance must not leak into later reads.
+        self.ax.AXUIElementCopyAttributeValue.reset_mock()
+        with self.assertRaises(BridgeError):
+            native.attr(object(), 'AXValue')
+        self.assertEqual(self.ax.AXUIElementCopyAttributeValue.call_count, 3)
+
+    def submit(self, idle_after, change_at=None):
+        composer, typed = self.composer(), []
+        self.quartz.CGPreflightPostEventAccess.return_value = True
+        self.quartz.CGEventSourceFlagsState.return_value = 0
+        for name in ('Shift', 'Control', 'Alternate', 'Command'):
+            setattr(self.quartz, 'kCGEventFlagMask' + name, 1)
+        def value(*_):
+            if change_at is not None and self.now >= change_at:
+                return 'edited by user'
+            return ''.join(typed)
+        def post(key, text):
+            if key == 36:
+                self.returns.append(self.now)
+            else:
+                typed.append(text)
+        self.returns = []
+        with patch.object(native, 'target'), patch.object(native, 'attr', value), patch.object(composer, 'focused', return_value=True), \
+                patch.object(composer, 'field', return_value=object()), patch.object(composer, 'post', post), \
+                patch.object(composer, 'idle', lambda: not typed or self.now >= idle_after):
+            return composer.submit('Open Clock')
+
+    def test_submit_waits_for_idle_after_typing_and_sends_one_return(self):
+        self.submit(idle_after=4)
+        self.assertEqual(len(self.returns), 1)
+        self.assertGreaterEqual(self.returns[0], 4)
+
+    def test_submit_gives_up_when_idle_never_returns_without_pressing_return(self):
+        with self.assertRaises(BridgeError):
+            self.submit(idle_after=1000)
+        self.assertEqual(self.returns, [])
+        self.assertGreater(self.now, 9)
+        self.assertLess(self.now, 13)
+
+    def test_draft_change_while_waiting_for_idle_stops_the_submission(self):
+        with self.assertRaises(BridgeError):
+            self.submit(idle_after=5, change_at=2)
+        self.assertEqual(self.returns, [])
+        self.assertLess(self.now, 3)
+
+    def test_missing_screen_recording_permission_fails_preflight(self):
+        self.quartz.CGPreflightScreenCaptureAccess.return_value = False
+        with patch.object(native, 'Security', MagicMock(), create=True), patch.object(native, 'running', return_value=[]), \
+                patch.object(native, 'signing_requirement'), self.assertRaises(BridgeError) as error:
+            native.preflight()
+        self.assertEqual(error.exception.code, 'screen_recording_required')
+
+    def test_launch_attempt_is_recorded_before_launch_services_is_called(self):
+        with tempfile.TemporaryDirectory() as folder:
+            receipt = Path(folder) / 'mac-launch-x.json'
+            seen = []
+            def launch(*_):
+                seen.append(receipt.with_suffix('.attempt').exists())
+                return None, 'error'
+            self.appkit.NSWorkspace.sharedWorkspace.return_value.launchApplicationAtURL_options_configuration_error_ = launch
+            with patch.object(native, 'preflight'), patch.object(native, 'running', return_value=[]), self.assertRaises(BridgeError):
+                native.begin({'receipt': str(receipt), 'session': {'task_id': TASK}})
+            self.assertEqual(seen, [True])
+            self.assertFalse(receipt.exists())
+
+    def window_bounds(self, value):
+        self.quartz.kCGWindowLayer, self.quartz.kCGWindowOwnerPID, self.quartz.kCGWindowNumber = 'layer', 'pid', 'number'
+        self.quartz.kCGWindowBounds, self.quartz.kCGWindowName, self.quartz.kCGWindowOwnerName = 'bounds', 'name', 'owner'
+        self.quartz.CGWindowListCopyWindowInfo.return_value = [
+            {'layer': 0, 'pid': 1, 'number': 2, 'bounds': {'X': value, 'Y': value, 'Width': PyObjCFloat(100), 'Height': PyObjCFloat(50)}}]
+        app = self.appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_.return_value
+        app.isTerminated.return_value = False
+        with patch.object(native, 'identity', return_value={'started': '1'}):
+            return native.window_list()[0]['bounds']
+
+    def test_float_subclass_window_bounds_are_accepted_for_capture(self):
+        display = {'left': 0, 'top': 0, 'width': 1000, 'height': 800, 'scale': 2}
+        self.assertEqual(region(self.window_bounds(PyObjCFloat(10)), [display]), display)
+
+    def test_bool_and_non_finite_native_bounds_are_rejected(self):
+        for value in (True, float('nan'), float('inf')):
+            with self.assertRaises(BridgeError):
+                self.window_bounds(value)
+            with self.assertRaises(BridgeError):
+                region({'left': value, 'top': 0, 'width': 1, 'height': 1}, [])
+
+
+class PyObjCFloat(float):
+    """Same shape as objc.OC_PythonFloat, which CGWindowListCopyWindowInfo returns."""
 
 
 if __name__ == '__main__':

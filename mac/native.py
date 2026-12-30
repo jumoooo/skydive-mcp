@@ -5,6 +5,7 @@ No native completion API exists. Every mutation targets one verified process.
 """
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -32,6 +33,12 @@ def frameworks():
 def require(condition, message, code='native_failed'):
     if not condition:
         raise BridgeError(message, code)
+
+
+def number(value):
+    # PyObjC returns window bounds as a float subclass; shared validation wants plain floats.
+    require(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value), 'Invalid native coordinate.')
+    return float(value)
 
 
 def pause(seconds):
@@ -76,9 +83,14 @@ def running():
     return apps
 
 
+def screen_recording():
+    require(Quartz.CGPreflightScreenCaptureAccess(), 'Grant Screen Recording permission to the app launching this Python bridge, then restart it.', 'screen_recording_required')
+
+
 def preflight(reuse_existing=False):
     require(AX.AXIsProcessTrusted(), 'Grant Accessibility permission to the app launching this Python bridge, then restart it.', 'accessibility_required')
     require(Quartz.CGPreflightPostEventAccess(), 'Grant permission to post input events, then restart the client.', 'input_permission_required')
+    screen_recording()  # Checked before submission: a result that cannot be captured cannot be verified.
     require(not running() or reuse_existing, 'Skydive is already open; preserve it or explicitly reuse it.')
     url = AppKit.NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_(BUNDLE)
     require(url is not None, 'Skydive is not registered with Launch Services. Open it from ChatGPT once.', 'skydive_unavailable')
@@ -113,8 +125,19 @@ def begin(request):
     return {'ok': True, 'identity': value}
 
 
+startup_deadline = 0  # Launch can stall Accessibility; only prepare() extends read retries.
+
+
 def attr(element, name):
-    code, value = AX.AXUIElementCopyAttributeValue(element, name, None)
+    # Retry policy adapted from gulbaki/skydive-mcp: repeat timed-out reads, never actions.
+    attempt = 0
+    while True:
+        code, value = AX.AXUIElementCopyAttributeValue(element, name, None)
+        starting = time.monotonic() < startup_deadline
+        if code != AX.kAXErrorCannotComplete or (attempt >= 2 and not starting):
+            break
+        attempt += 1
+        pause(.45 if starting else .12)
     if code in (AX.kAXErrorAttributeUnsupported, AX.kAXErrorNoValue):
         return None
     require(code == 0, 'Accessibility read failed: ' + name + ' (' + str(code) + ').', 'ax_read_failed')
@@ -140,7 +163,7 @@ class Composer:
         self.app = target(session)
         require(AX.AXIsProcessTrusted(), 'Accessibility permission is required.', 'accessibility_required')
         self.root = AX.AXUIElementCreateApplication(self.app.processIdentifier())
-        require(AX.AXUIElementSetMessagingTimeout(self.root, .5) == 0, 'Cannot bound Accessibility calls.')
+        require(AX.AXUIElementSetMessagingTimeout(AX.AXUIElementCreateSystemWide(), .5) == 0, 'Cannot bound Accessibility calls.')
 
     def menu(self, name):
         bar = attr(self.root, 'AXMenuBar')
@@ -179,7 +202,19 @@ class Composer:
         require(AX.AXUIElementPerformAction(item, 'AXPress') == 0, 'Menu action outcome unknown; not retrying.')
 
     def prepare(self):
-        deadline = time.monotonic() + 18
+        global startup_deadline
+        startup_deadline = time.monotonic() + 18
+        try:
+            self.open_composer(startup_deadline)
+        finally:
+            startup_deadline = 0
+
+    def open_composer(self, deadline):
+        if self.session['owned']:
+            while not self.app.isFinishedLaunching() and time.monotonic() < deadline:
+                target(self.session)
+                pause(.2)
+            pause(.5)
         used = set()
         while time.monotonic() < deadline:
             target(self.session)
@@ -252,6 +287,12 @@ class Composer:
             prefix += chunk
             pause(.12)
         pause(.4)
+        # Typing can briefly enable Stop Skydive. Wait for it without touching the draft.
+        deadline = time.monotonic() + 10
+        while not self.idle():
+            require(self.focused(field) and attr(field, 'AXValue') == prompt, 'Draft or focus changed. Submission refused.')
+            require(time.monotonic() < deadline, 'Composer did not become idle after typing. Draft preserved; Return was not pressed.')
+            pause(.35)
         require(self.focused(field) and attr(field, 'AXValue') == prompt and self.idle(), 'Draft or focus changed. Submission refused.')
         require(CoreFoundation.CFEqual(self.field(), field), 'Input field changed.')
         self.post(36, '\r')  # One Return attempt only; no fallback gesture.
@@ -276,13 +317,13 @@ def display_list():
         mode = Quartz.CGDisplayCopyDisplayMode(display)
         require(mode is not None, 'Display mode unavailable.')
         scale = Quartz.CGDisplayModeGetPixelWidth(mode) / Quartz.CGDisplayModeGetWidth(mode)
-        result.append({'id': int(display), 'left': bounds.origin.x, 'top': bounds.origin.y,
-                       'width': bounds.size.width, 'height': bounds.size.height, 'scale': scale})
+        result.append({'id': int(display), 'left': number(bounds.origin.x), 'top': number(bounds.origin.y),
+                       'width': number(bounds.size.width), 'height': number(bounds.size.height), 'scale': scale})
     return result
 
 
 def window_list():
-    require(Quartz.CGPreflightScreenCaptureAccess(), 'Grant Screen Recording permission to the launching app, then restart it.', 'screen_recording_required')
+    screen_recording()
     entries = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, 0)
     require(entries is not None, 'Window server unavailable.')
     result = []
@@ -298,7 +339,8 @@ def window_list():
             continue
         result.append({'target': {'handle': handle, 'pid': pid, 'started': identity(app)['started']},
                        'title': str(entry.get(Quartz.kCGWindowName, '')), 'process': str(entry.get(Quartz.kCGWindowOwnerName, '')),
-                       'bounds': {'left': bounds['X'], 'top': bounds['Y'], 'width': bounds['Width'], 'height': bounds['Height']}})
+                       'bounds': {key: number(bounds[name]) for key, name in
+                                  (('left', 'X'), ('top', 'Y'), ('width', 'Width'), ('height', 'Height'))}})
     return result
 
 

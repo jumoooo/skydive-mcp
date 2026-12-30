@@ -1,7 +1,8 @@
 # macOS implementation references
 
 The macOS Accessibility selectors, OpenAI signing requirement, and conservative
-startup/submission policies are adapted from gulbaki/skydive-mcp at
+startup/submission policies (including the retry of timed-out reads and the wait
+for an idle composer after typing) are adapted from gulbaki/skydive-mcp at
 https://github.com/gulbaki/skydive-mcp (main inspected 2026-12-30).
 Its MIT notice follows. The Python lifecycle, transport and capture integration
 are maintained in this repository.
