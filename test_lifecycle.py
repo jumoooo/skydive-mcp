@@ -100,6 +100,15 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(c.type == 'image' for c in result.content))
         self.assertEqual(list(self.store.root.glob('*.jpg')), [])
 
+    async def test_selection_message_names_the_platform_region_unit(self):
+        for space, expected in (('physical_screen_pixels', 'physical-pixel region'), ('macos_screen_points', 'screen-point region')):
+            self.store.save({'task_id': 'a', 'observations': []})
+            async def backend(action, **fields):
+                return {'ok': True, 'nodes': []} if action == 'inspect' else {'windows': [], 'coordinate_space': space}
+            with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_backend', backend):
+                result = await bridge.skydive_observe('a')
+            self.assertIn(expected, result.structured_content['capture']['message'])
+
     async def test_region_is_explicit_and_not_expanded(self):
         self.store.save({'task_id': 'a', 'observations': []})
         async def windows(action, **fields):

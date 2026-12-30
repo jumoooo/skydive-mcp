@@ -218,9 +218,10 @@ async def skydive_observe(
                 targets = await call_backend('capture_targets', task_id=task_id)
                 metadata['capture_targets'] = targets['windows']
                 metadata['coordinate_space'] = targets['coordinate_space']
+                unit = 'screen-point' if targets['coordinate_space'] == 'macos_screen_points' else 'physical-pixel'
                 metadata['capture'] = {
                     'status': 'selection_required' if screenshot else 'not_requested',
-                    'message': 'No image captured. Select a window target, a physical-pixel region, or explicitly request monitor mode.',
+                    'message': f'No image captured. Select a window target, a {unit} region, or explicitly request monitor mode.',
                 }
             else:
                 fields = {'capture_mode': capture_mode}
