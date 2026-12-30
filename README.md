@@ -41,52 +41,13 @@ If "Saved" does not appear, Claude Code can look at the capture, fix the code ag
 The server itself does not know whether the work succeeded. That is why the request says what success looks like.
 The memo app and its messages are made up for this example. To try it yourself, start with Notepad in [First use](#first-use).
 
-## How it differs from Playwright and browser tools
+## How it differs from Playwright
 
-If your work is on a web page, [Playwright](https://playwright.dev/) or a browser extension such as [Claude in Chrome](https://code.claude.com/docs/en/chrome) is usually the better fit. Skydive is for work that leaves the browser.
+- **[Playwright](https://playwright.dev/)** works in the browser. For a web page alone, it is faster and easier to repeat.
+- **Skydive** works on the Windows screen, so it can use desktop apps as well as the browser.
 
-### What changes for you
-
-| | Playwright | Browser extension | Skydive through this server |
-|---|---|---|---|
-| Where it can work | Web pages | Web pages in your own browser | Windows apps, including a browser |
-| Signing in | Usually again, in a separate browser | Already signed in | Already signed in, in the apps you have open |
-| Your screen while it works | Can run without showing a window | Works in a browser window you can see | Uses the screen you are looking at |
-| Your part | Little, once it is set up | Sign-in pages and CAPTCHAs | Windows approval prompts. Leave the screen alone until it finishes. |
-| Doing it again | A saved script repeats the same steps | You ask again | You ask again, and the steps may differ |
-| How you know it worked | A script can check for an exact value | The AI reads the page | The AI looks at a capture or a file |
-
-### How far each can go
-
-| Work | Playwright | Browser extension | Skydive through this server |
-|---|---|---|---|
-| Fill in and submit a web form | Yes | Yes | Possible, not tested here |
-| Run the same web check every day | Yes | Not its strength | Not its strength. It has no schedule. |
-| Click a button in a desktop app | Generally no | No | Yes |
-| Copy from a web page into a desktop app | No, only the web part | No, only the web part | Possible, not tested here |
-| Run for hours with nobody there | Yes, with a script | Not its strength | No. One task at a time, 30 minutes at most. |
-
-### How long it takes
-
-Measured on one PC on 2026-12-30. There were only a few runs, so read them as rough sizes.
-
-| Work | Time |
-|---|---|
-| Playwright: Claude Code types a memo on a small test web page, clicks Save and checks the result | About 10 seconds |
-| Playwright: the same steps as a ready-made script | About 1 second |
-| Skydive: type one or two lines in Notepad and check the result (3 runs) | 34, 40 and 93 seconds |
-| Skydive: restart an MCP connection in an app and check the result (3 runs) | 55, 83 and 213 seconds |
-
-The tasks are not identical, because Playwright cannot operate Notepad. Browser extensions were not measured.
-
-Skydive does not always succeed. Of the seven on-screen tasks tried that day, five were confirmed, one ended without confirmation (the 213-second run), and one was never sent because the request text failed a check.
-
-### Which one to use
-
-- **A web page you will check again and again**: Playwright.
-- **A web page that needs your sign-in, once**: a browser extension, if your setup supports it. Claude in Chrome does not support Claude Code running in WSL.
-- **A desktop app, once**: Skydive.
-- **Something a command or an API can do**: none of these. Use the command or the API.
+That makes combined checks possible. For example: save an order on a web page, then see whether it appears in a desktop app.
+This kind of combined check has not been tested with this server yet. In a few runs on one PC, a short Notepad task took 34 to 93 seconds, and a similar task on a web page with Playwright took about 10 seconds.
 
 ## Requirements
 
