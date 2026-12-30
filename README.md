@@ -15,39 +15,39 @@ It suits short tasks whose result can be seen on screen or in a file. If a comma
 
 ## Example
 
-**You fixed the Save button in your memo app. Does it really work on screen?**
+**An order is saved on a web page. Does it really show up in the Windows app?**
 
-Say you are building a small memo app for Windows, and its Save button did nothing.
-Claude Code fixed the code and the tests pass. Whether the button works on screen is only known by opening the app and clicking it.
+Say you run a small shop. Orders come in on a web page, and staff see them in an order app installed on Windows.
+Claude Code fixed the code that connects the two, and the tests pass. Whether a real order reaches the Windows app is only known by using both screens.
 
-**Without this server**, you type a memo, click the button, and describe what happened to Claude Code.
+**Without this server**, you save a test order in the browser, switch to the Windows app, press Refresh, look for the order, and describe what you saw to Claude Code.
 
 **With this server**, you ask once:
 
-> The fixed memo app is open on my screen. Use the skydive tools to type "Buy milk" and click Save. Check in a capture that "Saved" appears, and tell me. Leave other windows alone.
+> The order page and the Windows order app are both open. Use the skydive tools to save a test order for "Apples, 3" on the web page. Then switch to the order app, press Refresh, and check in a capture that the order appears. Leave other windows alone.
 
 Then:
 
 1. Claude Code sends the request to Skydive. If Windows shows an approval prompt, you approve it.
-2. Skydive types the memo and clicks Save while you watch.
-3. Claude Code captures the memo app window and looks for "Saved".
-4. Claude Code records what it saw and closes Skydive.
-5. Claude Code tells you the result:
+2. Skydive fills in the order in the browser window and saves it.
+3. Skydive switches to the Windows order app and presses Refresh.
+4. Claude Code captures the order app window and looks for "Apples, 3".
+5. Claude Code records what it saw, closes Skydive, and tells you the result:
 
-> I typed "Buy milk" and clicked Save, and "Saved" appeared. I did not check the contents of the saved file.
+> I saved the order on the web page, but it does not appear in the Windows app after Refresh. The last order in the list is from yesterday.
 
-If "Saved" does not appear, Claude Code can look at the capture, fix the code again, and repeat the check.
+Now you know that the tests passed but the order did not show up on the real screen. Claude Code can look at the code again and repeat the same check.
 
-The server itself does not know whether the work succeeded. That is why the request says what success looks like.
-The memo app and its messages are made up for this example. To try it yourself, start with Notepad in [First use](#first-use).
+The server itself does not know whether the work succeeded. That is why the request says what to look for.
+The shop and its messages are made up for this example, and a check across two apps like this has not been tested yet. To try the server yourself, start with Notepad in [First use](#first-use).
 
 ## How it differs from Playwright
 
-- **[Playwright](https://playwright.dev/)** works in the browser. For a web page alone, it is faster and easier to repeat.
-- **Skydive** works on the Windows screen, so it can use desktop apps as well as the browser.
+- [Playwright](https://playwright.dev/) works in the browser. For a web page alone, it is faster and easier to repeat.
+- Skydive works on the Windows screen, so it can use desktop apps as well as the browser.
 
-That makes combined checks possible. For example: save an order on a web page, then see whether it appears in a desktop app.
-This kind of combined check has not been tested with this server yet. In a few runs on one PC, a short Notepad task took 34 to 93 seconds, and a similar task on a web page with Playwright took about 10 seconds.
+So it can check a web page and a Windows app together, as in the example above. Playwright alone can do only the web part.
+In a few runs on one PC, a short Notepad task took 34 to 93 seconds, and a similar task on a web page with Playwright took about 10 seconds.
 
 ## Requirements
 
