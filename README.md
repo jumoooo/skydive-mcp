@@ -1,90 +1,127 @@
 [English](README.md) | [한국어](README.ko.md)
 
-# Skydive MCP
+# Skydive MCP for Windows and Mac
 
-Let Claude Code or Codex open Skydive when needed, hand it one desktop task,
-inspect the result, and close the session it started. Both platforms use the
-same five MCP tools and shared task-reservation rules.
+A local MCP server that lets Claude Code or Codex hand one task at a time to the Skydive app, look at the result, and close it again.
+It drives the real app on your screen and uses the ChatGPT/Skydive session you are already signed in to.
+This is an unofficial project. It is not affiliated with OpenAI and does not use an official Skydive API.
 
-This is an unofficial UI automation bridge, not an OpenAI API integration.
-Delivery is never proof of completion: the calling agent must inspect the screen
-or a produced file before recording success.
+> **Mac support is experimental.** It has never been run on a real Mac with Skydive. Only automated tests with simulated desktop actions have been run. Expect it to need fixes.
 
-## Choose your platform
+| Platform | Status | Setup |
+|---|---|---|
+| Windows, with Claude Code or Codex in WSL | Used on a real PC | [Windows guide](win/README.md) |
+| Mac, with Claude Code or Codex on the same Mac | **Experimental, not run on a real Mac** | [Mac guide](mac/README.md) |
 
-| Folder | Environment | Status | Setup |
-|---|---|---|---|
-| `win/` | Windows desktop + MCP client in WSL | Previously tested live on Windows; adapter preserved | [Windows guide](win/README.md) |
-| `mac/` | MCP client and Skydive on the same Mac | **Experimental: no live Mac/Skydive validation yet** | [macOS guide](mac/README.md) |
+## What it is for
 
-```text
-server.py              Shared MCP tools, reservation, evidence and cleanup
-platform_bridge.py     Selects Windows/WSL or macOS automatically
-bridge_common.py       Shared transport errors
-win/                   Windows bridge, PowerShell helper, capture code, examples
-mac/                   macOS bridge, supervised helper, native APIs, examples
+Claude Code and Codex can run commands and edit files, but some desktop apps can only be operated on screen.
+This server lets them hand that on-screen work to Skydive and check the result, so you do not have to copy the request into Skydive and report back yourself.
+
+It suits short tasks whose result can be seen on screen or in a file. If a command, a file edit or an API can do the job, use that instead.
+
+## Example
+
+**An order is saved on a web page. Does it really show up in the Windows app?**
+
+Say you run a small shop. Orders come in on a web page, and staff see them in an order app installed on Windows.
+Claude Code fixed the code that connects the two, and the tests pass. Whether a real order reaches the Windows app is only known by using both screens.
+
+**Without this server**, you save a test order in the browser, switch to the Windows app, press Refresh, look for the order, and describe what you saw to Claude Code.
+
+**With this server**, you ask once:
+
+> The order page and the Windows order app are both open. Use the skydive tools to save a test order for "Apples, 3" on the web page. Then switch to the order app, press Refresh, and check in a capture that the order appears. Leave other windows alone.
+
+Then:
+
+1. Claude Code sends the request to Skydive. If Windows shows an approval prompt, you approve it.
+2. Skydive fills in the order in the browser window and saves it.
+3. Skydive switches to the Windows order app and presses Refresh.
+4. Claude Code captures the order app window and looks for "Apples, 3".
+5. Claude Code records what it saw, closes Skydive, and tells you the result:
+
+> I saved the order on the web page, but it does not appear in the Windows app after Refresh. The last order in the list is from yesterday.
+
+Now you know that the tests passed but the order did not show up on the real screen. Claude Code can look at the code again and repeat the same check.
+
+The server itself does not know whether the work succeeded. That is why the request says what to look for.
+The shop and its messages are made up for this example, and a check across two apps like this has not been tested yet. To try the server yourself, start with the Notepad task in the [Windows guide](win/README.md#first-use).
+
+## How it differs from Playwright
+
+- [Playwright](https://playwright.dev/) works in the browser. For a web page alone, it is faster and easier to repeat.
+- Skydive works on the computer screen, so it can use desktop apps as well as the browser.
+
+So it can check a web page and a Windows app together, as in the example above. Playwright alone can do only the web part.
+In a few runs on one Windows PC, a short Notepad task took 34 to 93 seconds, and a similar task on a web page with Playwright took about 10 seconds.
+
+## Install
+
+Get the code and its dependencies, then follow the guide for your computer. On Windows, run this in WSL.
+
+```bash
+git clone https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
+cd ~/skydive-mcp
+uv sync --locked
 ```
 
-Start from the repository root: `uv sync --locked`, then register the root
-`server.py` with your client using the platform guide. On macOS, dependencies for
-Apple frameworks are installed automatically. Windows still requires the seven
-files in `win/` to be copied together to the Windows helper directory. Existing
-Windows registration paths can remain unchanged if the repository stays in the
-same location and the helper files are recopied.
+- **Windows**: [win/README.md](win/README.md) covers the files to copy to Windows, registration, first use and troubleshooting.
+- **Mac (experimental)**: [mac/README.md](mac/README.md) covers permissions, registration and what still has to be checked.
+
+Keep the whole folder together. `win/` and `mac/` do not work on their own.
+
+**If you installed an earlier version on Windows**: the helper files moved into `win/`. Your registration can stay as it is, because `server.py` is in the same place and the variable points to the copy in your Windows folder. Finish or cancel any open task, run `git pull` and `uv sync --locked`, then restart the client.
 
 ## Tools
 
-| Tool | Purpose |
+Both platforms have the same five tools.
+
+| Tool | What it does |
 |---|---|
-| `skydive_run` | Open Skydive on demand and submit one task; retain its `task_id` |
-| `skydive_status` | Read the task/helper state without starting an app |
-| `skydive_observe` | List possible capture targets, then capture an explicit target |
-| `skydive_finish` | Record `verified`, `failed` or `unverified` with evidence; clean up |
-| `skydive_cancel` | Stop the owned local session and release its reservation |
+| `skydive_run` | Opens Skydive if needed, submits one task, and returns a `task_id`. |
+| `skydive_status` | Shows the current task and the helper state. Starts nothing. |
+| `skydive_observe` | Lists windows, or returns an image of the area you choose. |
+| `skydive_finish` | Records the result and closes the Skydive this server started. |
+| `skydive_cancel` | Closes the Skydive this server started and records the task as cancelled. |
 
-The usual flow is **run → observe → independently verify → finish**. Both clients
-must share the same local user and state directory. Only one task is reserved at
-a time; an uncertain submission is never automatically retried. Existing Skydive
-sessions are refused unless explicitly borrowed, and borrowed processes are not
-terminated. Cancellation does not undo changes or prove server-side cancellation.
+- The usual order is run, observe, check, finish.
+- A successful `skydive_run` means the text was submitted, not that the work is done. The client judges the result from the screen or a file.
+- Only one task can be open at a time. If it is unclear whether a request was sent, the server does not send it again.
+- Cancelling does not undo changes Skydive has already made.
 
-## Platform differences
+## Windows and Mac differences
 
-| Detail | Windows / WSL | macOS (experimental) |
+| | Windows | Mac (experimental) |
 |---|---|---|
-| Native UI | Windows UI Automation | Accessibility / AppKit / Quartz via PyObjC |
-| Helper transport | Local named pipe, elevated helper | Private Unix socket, same-user helper, no sudo |
-| Permissions | UAC for helper | Accessibility/input posting and Screen Recording |
-| Input | Up to 8,000 characters, multiline | One line, up to 500 UTF-16 units |
-| Region coordinates | Physical screen pixels | Global screen **points**; Retina image dimensions reported separately |
-| Selected window image | Visible client-area pixels, including overlaps | macOS selected-window capture, without shadow |
-| Window spanning displays | Clipped to centre display | Refused; choose a region fitting one display |
-| Task lease | 30–1,800 seconds; default 300 | Same; native calls bounded by the remaining lease |
+| Where the client runs | WSL | The same Mac |
+| Permission to approve | Windows UAC prompt | Accessibility and Screen Recording |
+| Request text | Up to 8,000 characters, several lines | One line, up to 500 characters (some emoji count as two) |
+| Time limit | 30 seconds to 30 minutes, 5 minutes by default | Same |
+| Region coordinates | Screen pixels | Screen points |
+| Image of a chosen window | What is visible there, including windows on top | The chosen window only |
+| Window across two displays | Cut to the display that holds its centre | Refused. Choose a region on one display. |
 
-A helper/process exit, a cleared input, or an idle panel never establishes task
-completion. `native_completion` remains `unknown`. Prompts, evidence, and images
-are retained locally and are not automatically deleted. Scoped captures limit
-this MCP's evidence image; Skydive itself may share the screen with its service.
+## Files
 
-## Development checks
+| Path | Role |
+|---|---|
+| [server.py](server.py) | The MCP server: tools, shared lock, records |
+| [platform_bridge.py](platform_bridge.py) | Chooses `win/` or `mac/` for the computer it runs on |
+| [win/](win/) | Windows connection, helper scripts and example settings |
+| [mac/](mac/) | Mac connection, helper and example settings (experimental) |
+| [VALIDATION.md](VALIDATION.md) | What has been tested and what has not |
+
+## Tests
 
 ```bash
-uv sync --locked
 uv run --locked python -m unittest discover -v -p 'test_*.py'
 uv run --locked python test_bridge.py
 ```
 
-Tests use simulated desktop operations. On macOS an additional test loads the
-real Apple frameworks and constructs, but does not post, a keyboard event.
-Neither test command sends a Skydive task. The inactive [CI template](mac/platform-checks.workflow.yml) targets Linux and
-macOS. An authorized maintainer must install it at `.github/workflows/test.yml`;
-it is not active and no hosted macOS result is claimed. A Linux
-Docker container can test shared logic, not macOS APIs or a real Skydive session.
-See [macOS acceptance checks](mac/README.md#live-acceptance) for the remaining gate.
+These use simulated desktop actions and do not send a task to Skydive. Passing them does not show that the Mac version works on a real Mac.
 
 ## Credits and license
 
-[MIT](LICENSE). The Windows implementation is independent. The macOS UI contract
-and conservative submission/startup policies are adapted from
-[gulbaki/skydive-mcp](https://github.com/gulbaki/skydive-mcp); its copyright and MIT
-notice are retained in [mac/THIRD_PARTY_NOTICES.md](mac/THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). The ideas of reserving a task and of never resending after an uncertain delivery come from [gulbaki/skydive-mcp](https://github.com/gulbaki/skydive-mcp).
+The Mac version also adapts its rules for finding the Skydive controls, starting the app and submitting text. Its copyright and MIT notice are in [mac/THIRD_PARTY_NOTICES.md](mac/THIRD_PARTY_NOTICES.md).

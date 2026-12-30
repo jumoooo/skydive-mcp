@@ -1,68 +1,127 @@
 [English](README.md) | [한국어](README.ko.md)
 
-# Skydive MCP
+# Windows와 Mac용 Skydive MCP
 
-Claude Code와 Codex가 필요할 때 Skydive를 켜고, 컴퓨터 조작을 맡기고,
-화면·산출물을 확인한 뒤 종료하게 하는 로컬 MCP입니다.
-공식 OpenAI API가 아닌 UI 자동화 연결입니다.
+Claude Code나 Codex가 Skydive 앱에 작업을 한 번에 하나씩 맡기고, 결과를 확인한 뒤 앱을 닫을 수 있게 하는 로컬 MCP 서버입니다.
+화면에 있는 실제 앱을 조작하며, 이미 로그인해 둔 ChatGPT/Skydive 세션을 그대로 사용합니다.
+비공식 프로젝트입니다. OpenAI와 관련이 없으며 공식 Skydive API를 사용하지 않습니다.
 
-| 폴더 | 실행 환경 | 검증 상태 | 설치 |
-|---|---|---|---|
-| `win/` | Windows + WSL의 MCP 클라이언트 | 기존 Windows 실기 검증, 연결 로직 유지 | [Windows 안내](win/README.ko.md) |
-| `mac/` | 같은 Mac의 MCP 클라이언트와 Skydive | **실험적 구현, 실제 Mac·Skydive 실행 미검증** | [Mac 안내](mac/README.ko.md) |
+> **Mac 지원은 실험용입니다.** Skydive가 있는 실제 Mac에서는 한 번도 실행하지 않았습니다. 화면 조작을 흉내 낸 자동 테스트만 했으므로, 쓰려면 수정이 필요할 수 있습니다.
 
-루트의 `server.py`는 5개 공통 MCP 도구, 작업 예약, 검증 근거, 종료 기록을 관리합니다.
-`platform_bridge.py`가 운영체제에 맞는 `win/` 또는 `mac/` 연결을 선택합니다.
-두 폴더는 전체 저장소와 함께 사용하며, 각각만 복사하는 독립 패키지는 아닙니다.
+| 운영체제 | 상태 | 설치 |
+|---|---|---|
+| Windows(WSL에서 Claude Code나 Codex 실행) | 실제 PC에서 사용해 봄 | [Windows 안내](win/README.ko.md) |
+| Mac(같은 Mac에서 Claude Code나 Codex 실행) | **실험용, 실제 Mac에서 실행한 적 없음** | [Mac 안내](mac/README.ko.md) |
 
-## 공통 사용 흐름
+## 이 MCP의 목적
 
-1. `skydive_run`: 실행하고 요청을 한 번 전달. 작업 ID 보관.
-2. `skydive_observe`: 창 목록 조회 후 원하는 창·영역을 선택해 촬영.
-3. Claude/Codex가 화면이나 생성 파일에서 실제 결과 확인.
-4. `skydive_finish`: 확인 근거와 성공·실패·미검증 결과를 기록하고 종료.
-5. 상태 복구는 `skydive_status`, 중단은 `skydive_cancel`.
+Claude Code와 Codex는 명령을 실행하고 파일을 고칠 수 있지만, 화면에서만 조작할 수 있는 데스크톱 앱은 다루기 어렵습니다.
+이 서버를 쓰면 그런 화면 작업을 Skydive에 맡기고 결과까지 확인하게 할 수 있습니다. 요청을 Skydive에 직접 옮겨 적고 결과를 다시 알려 줄 필요가 없습니다.
 
-전달 성공을 업무 완료로 간주하지 않습니다. 두 클라이언트는 같은 사용자와 상태
-디렉터리에서 한 작업만 공유합니다. 불확실한 요청은 재전송하지 않으며,
-명시적으로 빌려 쓰는 기존 Skydive는 종료하지 않습니다.
-취소는 이미 수행한 변경을 되돌리거나 서버 측 취소를 증명하지 않습니다.
+결과를 화면이나 파일로 확인할 수 있는 짧은 작업에 알맞습니다. 명령, 파일 편집, API로 할 수 있는 일이라면 그 방법을 쓰는 편이 낫습니다.
+
+## 사용 예시
+
+**웹에서 저장한 주문이 Windows 앱에도 정말 나타날까요?**
+
+작은 가게를 운영한다고 해 보겠습니다. 주문은 웹 페이지로 들어오고, 직원은 Windows에 설치한 주문 관리 앱에서 주문을 봅니다.
+Claude Code가 둘을 연결하는 코드를 고쳤고 테스트도 통과했습니다. 하지만 실제 주문이 Windows 앱까지 가는지는 두 화면을 직접 써 봐야 알 수 있습니다.
+
+**이 MCP가 없으면** 사용자가 브라우저에서 테스트 주문을 저장하고, Windows 앱으로 창을 바꿔 새로고침을 누르고, 주문이 있는지 찾아본 뒤 Claude Code에 설명해야 합니다.
+
+**이 MCP가 있으면** 한 번만 요청하면 됩니다.
+
+> 주문 페이지와 Windows 주문 관리 앱을 둘 다 열어 뒀어. skydive 도구로 웹 페이지에서 "사과 3개" 테스트 주문을 저장해 줘. 그다음 주문 관리 앱으로 창을 바꿔서 새로고침을 누르고, 그 주문이 나타나는지 캡처로 확인해 줘. 다른 창은 건드리지 마.
+
+그러면 다음과 같이 진행됩니다.
+
+1. Claude Code가 Skydive에 요청을 보냅니다. Windows가 승인 창을 띄우면 사용자가 승인합니다.
+2. Skydive가 브라우저 창에서 주문을 입력하고 저장합니다.
+3. Skydive가 Windows 주문 관리 앱으로 창을 바꾸고 새로고침을 누릅니다.
+4. Claude Code가 주문 관리 앱 창을 캡처해서 "사과 3개"가 보이는지 확인합니다.
+5. Claude Code가 확인한 내용을 기록하고 Skydive를 닫은 뒤 결과를 알려 줍니다.
+
+> 웹 페이지에서는 주문을 저장했지만, 새로고침한 뒤에도 Windows 앱에는 나타나지 않습니다. 목록의 마지막 주문은 어제 주문입니다.
+
+테스트는 통과했지만 실제 화면에는 주문이 나타나지 않는다는 것을 알 수 있습니다. Claude Code가 코드를 다시 살펴보고 같은 방법으로 한 번 더 확인할 수 있습니다.
+
+작업이 성공했는지는 서버가 스스로 알지 못합니다. 그래서 요청할 때 무엇을 확인할지 함께 적습니다.
+가게와 메시지는 설명하려고 만든 예시이며, 이렇게 두 앱을 오가는 확인은 아직 테스트하지 않았습니다. 직접 해 볼 때는 [Windows 안내](win/README.ko.md#처음-사용하기)의 메모장 예제부터 시작합니다.
+
+## Playwright와의 차이
+
+- [Playwright](https://playwright.dev/)는 브라우저 안에서 일합니다. 웹 페이지만 다룬다면 더 빠르고 반복하기도 쉽습니다.
+- Skydive는 컴퓨터 화면에서 일합니다. 그래서 브라우저뿐 아니라 데스크톱 앱도 다룰 수 있습니다.
+
+그래서 위의 예시처럼 웹 페이지와 Windows 앱을 함께 확인하는 복합 테스트에 쓸 수 있습니다. Playwright만으로는 웹 부분만 할 수 있습니다.
+Windows PC 한 대에서 몇 번 측정했을 때 짧은 메모장 작업은 34~93초, Playwright로 한 비슷한 웹 작업은 약 10초가 걸렸습니다.
+
+## 설치
+
+코드와 의존성을 받은 뒤 사용하는 컴퓨터에 맞는 안내를 따릅니다. Windows에서는 WSL에서 실행합니다.
+
+```bash
+git clone https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
+cd ~/skydive-mcp
+uv sync --locked
+```
+
+- **Windows**: Windows로 복사할 파일, 등록, 처음 사용하기, 문제 해결은 [win/README.ko.md](win/README.ko.md)에 있습니다.
+- **Mac(실험용)**: 권한, 등록, 아직 확인해야 할 것은 [mac/README.ko.md](mac/README.ko.md)에 있습니다.
+
+폴더 전체를 함께 둡니다. `win/`이나 `mac/`만 따로 떼어 쓸 수는 없습니다.
+
+**이전 버전을 Windows에 설치했다면** 보조 파일의 위치가 `win/`으로 바뀌었습니다. `server.py`의 위치가 같고 환경 변수는 Windows 폴더에 복사해 둔 파일을 가리키므로, 등록한 설정은 그대로 두어도 됩니다. 열려 있는 작업을 끝내거나 취소하고 `git pull`과 `uv sync --locked`를 실행한 뒤 클라이언트를 다시 시작합니다.
+
+## 도구
+
+두 운영체제에서 같은 도구 다섯 개를 씁니다.
+
+| 도구 | 하는 일 |
+|---|---|
+| `skydive_run` | 필요하면 Skydive를 열고, 작업 하나를 보낸 뒤 `task_id`를 돌려줍니다. |
+| `skydive_status` | 현재 작업과 보조 프로그램의 상태를 보여 줍니다. 아무것도 실행하지 않습니다. |
+| `skydive_observe` | 창 목록을 보여 주거나, 선택한 영역의 이미지를 돌려줍니다. |
+| `skydive_finish` | 결과를 기록하고 이 서버가 연 Skydive를 닫습니다. |
+| `skydive_cancel` | 이 서버가 연 Skydive를 닫고 작업을 취소로 기록합니다. |
+
+- 보통 실행, 관찰, 확인, 종료 순서로 씁니다.
+- `skydive_run`이 성공했다는 것은 요청을 보냈다는 의미이지 작업이 끝났다는 의미가 아닙니다. 결과는 클라이언트가 화면이나 파일을 보고 판단합니다.
+- 한 번에 작업 하나만 열 수 있습니다. 요청이 전달됐는지 확실하지 않으면 서버가 다시 보내지 않습니다.
+- 취소해도 Skydive가 이미 바꾼 것은 되돌아가지 않습니다.
 
 ## Windows와 Mac의 차이
 
-| 항목 | Windows / WSL | Mac 실험 버전 |
+| | Windows | Mac(실험용) |
 |---|---|---|
-| 연결 | UI Automation, 관리자 Named Pipe helper | Accessibility·AppKit·Quartz, 일반 사용자 Unix socket helper |
-| 권한 | Windows UAC | 손쉬운 사용·입력 이벤트·화면 기록 |
-| 요청 | 최대 8,000자, 여러 줄 | 한 줄, 최대 500 UTF-16 단위 |
-| 영역 좌표 | 물리 화면 픽셀 | macOS 화면 포인트, Retina 이미지 크기 별도 표시 |
-| 창 캡처 | 보이는 클라이언트 영역, 겹친 창 포함 가능 | 선택한 창의 그림자 없는 캡처 |
-| 여러 화면에 걸친 창 | 중심 모니터로 잘라 캡처 | 거절, 한 화면 안의 영역 지정 필요 |
-| 제한 시간 | 기본 5분, 30초~30분 | 동일, 네이티브 호출도 남은 시간 안으로 제한 |
+| 클라이언트를 실행하는 곳 | WSL | 같은 Mac |
+| 승인할 권한 | Windows UAC 창 | 손쉬운 사용, 화면 기록 |
+| 요청문 | 최대 8,000자, 여러 줄 가능 | 한 줄, 최대 500자(일부 이모지는 두 자로 계산) |
+| 제한 시간 | 30초에서 30분까지, 기본 5분 | 같음 |
+| 영역 좌표 | 화면 픽셀 | 화면 포인트 |
+| 선택한 창의 이미지 | 그 위치에 보이는 화면(위에 겹친 창 포함) | 선택한 창만 |
+| 두 화면에 걸친 창 | 창의 중심이 있는 화면만 캡처 | 거부합니다. 한 화면 안의 영역을 선택해야 합니다. |
 
-루트에서 `uv sync --locked`로 설치합니다. Mac 전용 의존성은 Mac에서만 설치됩니다.
-Windows helper 배포 파일은 이제 `win/` 안에 있습니다. 기존 등록의 루트 `server.py`
-경로는 유지할 수 있습니다. 상세 설치·권한·업데이트 절차는 플랫폼별 안내를 참고하세요.
+## 파일
 
-## 검사 범위
+| 경로 | 역할 |
+|---|---|
+| [server.py](server.py) | MCP 서버: 도구, 공용 잠금, 기록 |
+| [platform_bridge.py](platform_bridge.py) | 실행한 컴퓨터에 맞춰 `win/`이나 `mac/`을 선택 |
+| [win/](win/) | Windows 연결, 보조 스크립트, 설정 예시 |
+| [mac/](mac/) | Mac 연결, 보조 프로그램, 설정 예시(실험용) |
+| [VALIDATION.md](VALIDATION.md) | 테스트한 것과 하지 않은 것 |
+
+## 테스트
 
 ```bash
 uv run --locked python -m unittest discover -v -p 'test_*.py'
 uv run --locked python test_bridge.py
 ```
 
-자동 테스트는 중복 요청 차단, 종료·복구, 캡처 범위, 전송을 검사합니다.
-Mac에서는 실제 Apple 프레임워크를 로드하고 키 이벤트를 만들되 전송하지 않는 검사도 합니다.
-테스트를 실행해도 Skydive에 작업을 보내지 않습니다.
-Linux Docker로는 공통 로직을 확인할 수 있지만 macOS GUI/API는 검증할 수 없습니다.
-[CI 템플릿](mac/platform-checks.workflow.yml)은 아직 비활성 상태입니다. 워크플로를 쓸 수 있는
-인증으로 `.github/workflows/test.yml`에 설치해야 합니다. CI 실행과 실기 검증은 별개입니다.
+화면 조작을 흉내 내어 검사하며 Skydive에 작업을 보내지 않습니다. 이 테스트를 통과해도 실제 Mac에서 동작한다는 의미는 아닙니다.
 
-화면·요청·근거는 로컬에 남고 자동 삭제되지 않습니다. MCP 캡처 범위를 좁혀도
-Skydive 자체의 화면 공유 범위까지 제한하는 것은 아닙니다.
+## 출처와 라이선스
 
-## 출처
-
-[MIT](LICENSE). Mac의 UI 식별 규칙과 입력·시작 정책은
-[gulbaki/skydive-mcp](https://github.com/gulbaki/skydive-mcp)를 참고·변형했습니다.
-원저작자의 MIT 고지는 [mac/THIRD_PARTY_NOTICES.md](mac/THIRD_PARTY_NOTICES.md)에 있습니다.
+[MIT](LICENSE). 작업을 예약하는 방법과, 전달이 확실하지 않으면 다시 보내지 않는 원칙은 [gulbaki/skydive-mcp](https://github.com/gulbaki/skydive-mcp)에서 참고했습니다.
+Mac 버전은 Skydive의 버튼을 찾고, 앱을 시작하고, 글을 보내는 규칙도 이 프로젝트의 것을 고쳐서 사용합니다. 저작권과 MIT 고지는 [mac/THIRD_PARTY_NOTICES.md](mac/THIRD_PARTY_NOTICES.md)에 있습니다.
