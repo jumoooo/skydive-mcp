@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "skydive": {
+      "type": "stdio",
+      "command": "/Users/YOUR_MAC_USER/skydive-mcp/.venv/bin/python",
+      "args": ["/Users/YOUR_MAC_USER/skydive-mcp/server.py"]
+    }
+  }
+}
