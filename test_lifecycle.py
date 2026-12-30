@@ -32,7 +32,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(persisted['submission_attempted'])
                 raise bridge.BridgeError('timeout')
             self.fail(action)
-        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_windows', windows):
+        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_backend', windows):
             result = await bridge.skydive_run('authorized test')
             self.assertFalse(result['ok'])
             self.assertEqual(self.store.read()['phase'], 'needs_review')
@@ -42,7 +42,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_id_never_reaches_windows(self):
         self.store.save({'task_id': 'correct'})
         call = AsyncMock()
-        with patch.object(bridge, 'call_windows', call):
+        with patch.object(bridge, 'call_backend', call):
             with self.assertRaises(ToolError):
                 await bridge.skydive_cancel('wrong')
         call.assert_not_called()
@@ -61,7 +61,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             if action == 'end':
                 return {'session': {'task_id': 'a', 'phase': 'closed', 'cleanup': 'borrowed_process_preserved'}}
             raise bridge.BridgeError('shutdown timeout')
-        with patch.object(bridge, 'ensure_helper', AsyncMock(return_value={'session': {'task_id':'a','phase':'submitted_unknown'}})), patch.object(bridge, 'call_windows', windows):
+        with patch.object(bridge, 'ensure_helper', AsyncMock(return_value={'session': {'task_id':'a','phase':'submitted_unknown'}})), patch.object(bridge, 'call_backend', windows):
             result = await bridge.skydive_finish('a', 'verified', 'Observed expected text in screenshot')
         self.assertTrue(result['ok'])
         self.assertIsNone(self.store.read())
@@ -72,7 +72,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_absent_helper_is_standby_only_without_reserved_task(self):
         unavailable = AsyncMock(side_effect=bridge.BridgeError('connect timeout', 'helper_unavailable'))
-        with patch.object(bridge, 'call_windows', unavailable):
+        with patch.object(bridge, 'call_backend', unavailable):
             result = await bridge.skydive_status()
             self.assertEqual(result['helper']['status'], 'standby')
             self.assertNotIn('error', result['helper'])
@@ -82,7 +82,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_connection_errors_are_not_hidden_as_standby(self):
         for code in ('helper_connection_error', 'outcome_unknown'):
-            with patch.object(bridge, 'call_windows', AsyncMock(side_effect=bridge.BridgeError('failure', code))):
+            with patch.object(bridge, 'call_backend', AsyncMock(side_effect=bridge.BridgeError('failure', code))):
                 result = await bridge.skydive_status()
                 self.assertEqual(result['helper']['status'], 'error')
                 self.assertEqual(result['helper']['code'], code)
@@ -93,7 +93,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             if action == 'inspect': return {'ok': True, 'nodes': []}
             if action == 'capture_targets': return {'windows': [{'title': 'Notepad'}], 'coordinate_space': 'physical_screen_pixels'}
             self.fail('Unexpected capture: ' + action)
-        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_windows', windows):
+        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_backend', windows):
             result = await bridge.skydive_observe('a')
         self.assertFalse(result.is_error)
         self.assertEqual(result.structured_content['capture']['status'], 'selection_required')
@@ -109,7 +109,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fields['region'], {'left': -2500, 'top': 100, 'width': 320, 'height': 160})
             return {'ok': True, 'image': 'dGVzdA==', 'mime_type': 'image/jpeg'}
         region = bridge.CaptureRegion(left=-2500, top=100, width=320, height=160)
-        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_windows', windows):
+        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_backend', windows):
             result = await bridge.skydive_observe('a', capture_mode='region', region=region)
         self.assertTrue(any(c.type == 'image' for c in result.content))
 
@@ -120,7 +120,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             calls.append((action, fields))
             if action == 'inspect': return {'ok': True, 'nodes': []}
             raise bridge.BridgeError('Selected window changed')
-        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_windows', windows):
+        with patch.object(bridge, 'ensure_helper', AsyncMock()), patch.object(bridge, 'call_backend', windows):
             result = await bridge.skydive_observe('a', window=bridge.WindowTarget(handle=5, pid=10, started='time'))
         self.assertTrue(result.is_error)
         self.assertEqual(len(calls), 2)
@@ -129,7 +129,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capture_validation_before_any_windows_request(self):
         call = AsyncMock()
-        with patch.object(bridge, 'call_windows', call):
+        with patch.object(bridge, 'call_backend', call):
             with self.assertRaises(ToolError):
                 await bridge.skydive_observe('a', capture_mode='region')
         call.assert_not_called()

@@ -1,7 +1,14 @@
 [project]
 name = "skydive-mcp"
 version = "0.1.0"
-description = "Local Windows UI Automation bridge for Skydive"
+description = "On-demand Skydive MCP for Windows/WSL and experimental macOS"
 requires-python = ">=3.11"
-dependencies = ["mcp>=2,<3"]
+dependencies = [
+    "mcp>=2,<3",
+    "pyobjc-core>=11,<13; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=11,<13; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=11,<13; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=11,<13; sys_platform == 'darwin'",
+    "pyobjc-framework-Security>=11,<13; sys_platform == 'darwin'",
+]
 

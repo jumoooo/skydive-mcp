@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from mcp import Client, StdioServerParameters
@@ -14,7 +15,7 @@ async def main():
     parser.add_argument('--reuse-existing', action='store_true')
     parser.add_argument('--observe')
     parser.add_argument('--window', help='JSON target object returned by --observe')
-    parser.add_argument('--region', help='JSON physical-pixel left/top/width/height')
+    parser.add_argument('--region', help='JSON left/top/width/height in the coordinate_space reported by observe')
     parser.add_argument('--monitor', action='store_true', help='Explicitly opt into full-monitor capture')
     parser.add_argument('--finish')
     parser.add_argument('--evidence', help='Actual observed evidence required when recording a verified finish')
@@ -22,7 +23,8 @@ async def main():
     args = parser.parse_args()
     if args.finish and not (args.evidence and args.evidence.strip()):
         parser.error('--finish requires --evidence describing the result you actually verified')
-    async with Client(StdioServerParameters(command=sys.executable, args=[str(ROOT / 'server.py')])) as client:
+    env = {key: os.environ[key] for key in ('SKYDIVE_WINDOWS_CLIENT', 'SKYDIVE_STATE_DIR') if key in os.environ}
+    async with Client(StdioServerParameters(command=sys.executable, args=[str(ROOT / 'server.py')], env=env)) as client:
         names = {t.name for t in (await client.list_tools()).tools}
         assert names == {'skydive_run','skydive_status','skydive_observe','skydive_finish','skydive_cancel'}, names
         if args.run:
