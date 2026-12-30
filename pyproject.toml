@@ -1,0 +1,7 @@
+[project]
+name = "skydive-mcp"
+version = "0.1.0"
+description = "Local Windows UI Automation bridge for Skydive"
+requires-python = ">=3.11"
+dependencies = ["mcp>=2,<3"]
+

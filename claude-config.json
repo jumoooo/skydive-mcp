@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "skydive": {
+      "type": "stdio",
+      "command": "/home/YOUR_WSL_USER/skydive-mcp/.venv/bin/python",
+      "args": ["/home/YOUR_WSL_USER/skydive-mcp/server.py"],
+      "env": {
+        "SKYDIVE_WINDOWS_CLIENT": "C:\\Users\\YOUR_WINDOWS_USER\\AppData\\Local\\SkydiveMcp\\client.ps1"
+      }
+    }
+  }
+}

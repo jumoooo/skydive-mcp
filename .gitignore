@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+diagnostics/
+.env
+.env.*
+*.local.json
+*.local.toml
+session.json
+session.json.tmp
+.pytest_cache/
