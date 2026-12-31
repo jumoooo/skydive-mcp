@@ -13,6 +13,7 @@ import uuid
 
 from bridge_common import BridgeError
 from platform_bridge import call_backend, ensure_helper, validate_prompt
+from state_files import save_json, sync_directory
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -62,14 +63,12 @@ class Store:
         return json.loads(path.read_text()) if path.exists() else None
 
     def save(self, task):
-        temp = self.root / 'active.tmp'
-        temp.write_text(json.dumps(task, ensure_ascii=False, indent=2))
-        temp.chmod(0o600)
-        temp.replace(self.root / 'active.json')
+        save_json(self.root / 'active.json', task)
 
     def archive(self, task):
         self.save(task)
         (self.root / 'active.json').replace(self.root / (task['task_id'] + '.json'))
+        sync_directory(self.root)
 
     def require(self, task_id):
         task = self.read()
@@ -114,10 +113,13 @@ async def skydive_run(prompt: str, ttl_seconds: int = 300, reuse_existing: bool 
         if active:
             raise ToolError(f"Task {active['task_id']} remains reserved. Inspect then finish/cancel it first.")
         task = {'task_id': uuid.uuid4().hex, 'phase': 'preparing', 'created_at': now(),
-                'prompt': prompt, 'submission_attempted': False, 'ttl_seconds': ttl_seconds, 'observations': [], 'native_completion': 'unknown'}
+                'prompt': prompt, 'begin_attempted': False, 'submission_attempted': False,
+                'ttl_seconds': ttl_seconds, 'observations': [], 'native_completion': 'unknown'}
         store.save(task)
         try:
             await ensure_helper()
+            task['begin_attempted'] = True
+            store.save(task)  # Distinguish setup failure from an uncertain app launch.
             session = await call_backend('begin', task_id=task['task_id'], ttl_seconds=ttl_seconds, reuse_existing=reuse_existing)
             task['session'] = session['session']
             task['phase'] = 'submission_unknown'
@@ -249,8 +251,20 @@ async def close_task(task_id, outcome, evidence):
     with store.lock():
         task = store.require(task_id)
         try:
-            health = await ensure_helper()
-            remote = health.get('session')
+            # A known pre-begin failure needs no app cleanup. Do not try the same
+            # broken helper startup again just to release that local reservation.
+            # Old records lack this marker and must use conservative recovery.
+            never_began = (task.get('begin_attempted') is False
+                           and not task.get('submission_attempted') and not task.get('session'))
+            if never_began:
+                try:
+                    health = await call_backend('health')
+                except (BridgeError, OSError) as exc:
+                    health = None
+                    task['helper_cleanup'] = 'Helper state not confirmed: ' + str(exc)
+            else:
+                health = await ensure_helper()
+            remote = health.get('session') if health else None
             if remote and remote['task_id'] == task_id:
                 if remote['phase'] != 'closed':
                     remote = (await call_backend('end', task_id=task_id, reason=outcome))['session']
@@ -258,17 +272,20 @@ async def close_task(task_id, outcome, evidence):
             elif task.get('session') or task.get('submission_attempted'):
                 raise BridgeError('Remote reservation missing or different; cleanup cannot be verified.')
             else:
-                task['cleanup'] = {'status': 'no_remote_reservation', 'no_submission_confirmed': True}
+                task['cleanup'] = {'status': 'no_begin_attempted' if never_began else 'no_remote_reservation',
+                                   'no_submission_confirmed': True}
             task.update(phase='closed', outcome=outcome, evidence=evidence, verified_by='calling_agent' if outcome == 'verified' else None, closed_at=now())
             # Shutdown only if no other remote task exists. Archive even if shutdown fails,
             # preserving that failure separately from the already verified app cleanup.
             try:
-                if not remote or remote['task_id'] == task_id:
+                if health is None:
+                    pass  # App cleanup is known unnecessary; helper availability is unknown.
+                elif not remote or remote['task_id'] == task_id:
                     await call_backend('shutdown')
                     task['helper_cleanup'] = 'shutdown_acknowledged'
                 else:
                     task['helper_cleanup'] = 'other_session_preserved'
-            except BridgeError as exc:
+            except (BridgeError, OSError) as exc:
                 task['helper_cleanup'] = str(exc)
             store.archive(task)
             return {'ok': True, 'task': task, 'record_path': str(store.root / (task_id + '.json'))}

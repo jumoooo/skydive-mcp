@@ -44,6 +44,7 @@ The five tools and the order run, observe, verify, finish are the same as on Win
 - If Skydive is already open, the task is refused unless `reuse_existing` is true. A reused Skydive is not closed at the end.
 - Skydive may start voice when it opens. The server switches to text input only in a Skydive it opened itself.
 - A task has a time limit of 30 to 1,800 seconds, 300 by default. A helper process enforces it even if the client disconnects, and closes the Skydive it opened. If the helper is killed or the Mac shuts down, the limit is applied the next time the helper starts.
+- With no active task, the helper exits after 60 seconds without requests. Its own age never shortens an active task's limit. If closing Skydive fails, it stays reachable and retries cleanup every 30 seconds.
 - `skydive_run` can take a few minutes in the slowest case. The Codex example sets `tool_timeout_sec = 180` for this reason.
 
 ### Required UI labels
@@ -88,6 +89,8 @@ The default folder is `~/.local/state/skydive-mcp`. To change it, set `SKYDIVE_S
 
 Requests, results and images are not deleted automatically.
 
+Task and launch records are written to private temporary files, flushed to disk and atomically replaced before the next desktop action. If saving fails, the next action is not sent. Keep the state folder on a local filesystem that supports file locking and file/directory syncing.
+
 After an error, call `skydive_status`, then `skydive_finish` or `skydive_cancel`. Do not send the same request again. The `cleanup` value in the result says what happened to Skydive:
 
 | `cleanup` | Meaning |
@@ -98,6 +101,8 @@ After an error, call `skydive_status`, then `skydive_finish` or `skydive_cancel`
 | `launch_unconfirmed` | Opening Skydive was attempted but not confirmed. No app was closed, nothing was sent, and Skydive may still be open. Check the Mac and close it yourself if needed. |
 
 If the Skydive opened for the task cannot be closed, the task stays reserved. Close Skydive yourself and call `skydive_cancel` again.
+
+If the helper could not start and no app-start request was attempted, cancellation releases the local reservation without trying to start the helper again (`cleanup.status=no_begin_attempted`). Its availability may still be unknown; `helper_cleanup` records that separately. A lost app-start response or an older record without this distinction still requires helper recovery. On restart, the client allows up to 15 seconds for an expired session's cleanup before declaring helper startup failed.
 
 ## Live acceptance
 

@@ -221,6 +221,99 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ensure_helper_waits_for_expired_session_cleanup_during_startup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            save(root / 'mac-session.json', {'task_id': TASK, 'phase': 'ready', 'owned': True,
+                                             'pid': 123, 'expires_epoch': 1})
+            code = '''import sys, time
+from unittest.mock import patch
+from mac import helper
+original = helper.Controller
+def invoke(*args, **kwargs):
+    time.sleep(5)
+    return {'ok': True}
+with patch.object(helper, 'Controller', lambda root: original(root, invoke=invoke)):
+    helper.serve(sys.argv[1])
+'''
+            processes = []
+            popen = subprocess.Popen
+            def spawn(arguments, **kwargs):
+                process = popen([sys.executable, '-c', code, folder], **kwargs)
+                processes.append(process)
+                return process
+            with patch.object(bridge, 'STATE', root), patch.object(bridge, 'SOCKET', root / 'mac.sock'), \
+                    patch.object(bridge.subprocess, 'Popen', spawn):
+                try:
+                    health = await bridge.ensure_helper()
+                    self.assertEqual(health['session']['phase'], 'closed')
+                    self.assertEqual(len(processes), 1)
+                    await bridge.call_backend('shutdown')
+                    self.assertEqual(processes[0].wait(5), 0)
+                finally:
+                    for process in processes:
+                        if process.poll() is None:
+                            process.kill()
+                        process.wait()
+
+    async def test_unused_helper_exits_without_launching_an_app(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code = '''import sys
+from mac import helper
+helper.IDLE_SECONDS = 0.15
+helper.serve(sys.argv[1])
+'''
+            process = await asyncio.create_subprocess_exec(sys.executable, '-c', code, folder, cwd=bridge.ROOT,
+                                                           stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            try:
+                _, error = await asyncio.wait_for(process.communicate(), 5)
+                self.assertEqual(process.returncode, 0, error.decode())
+                self.assertFalse((Path(folder) / 'mac.sock').exists())
+                self.assertFalse((Path(folder) / 'mac-session.json').exists())
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
+
+    async def test_old_helper_keeps_active_lease_and_failed_cleanup_reachable(self):
+        for expired in (False, True):
+            with self.subTest(expired=expired), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                import time
+                save(root / 'mac-session.json', {'task_id': TASK, 'phase': 'ready', 'owned': True,
+                                                 'pid': 123, 'expires_epoch': time.time() + (-1 if expired else 60)})
+                # Simulate a helper older than 30 minutes, without a desktop or a long wait.
+                code = '''import sys
+from unittest.mock import patch
+from mac import helper
+from bridge_common import BridgeError
+clock = iter([0.0])
+def invoke(*args, **kwargs):
+    raise BridgeError('termination unavailable')
+original = helper.Controller
+with patch.object(helper, 'Controller', lambda root: original(root, invoke=invoke)), \\
+     patch.object(helper.time, 'monotonic', lambda: next(clock, 1801.0)):
+    helper.serve(sys.argv[1])
+'''
+                process = subprocess.Popen([sys.executable, '-c', code, folder], cwd=bridge.ROOT,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                try:
+                    for _ in range(100):
+                        if (root / 'mac.sock').exists() or process.poll() is not None:
+                            break
+                        await asyncio.sleep(.02)
+                    await asyncio.sleep(.35)
+                    self.assertIsNone(process.poll(), 'Helper abandoned an active task at its own lifetime limit.')
+                    with patch.object(bridge, 'SOCKET', root / 'mac.sock'):
+                        health = await bridge.call_backend('health')
+                    self.assertEqual(health['session']['task_id'], TASK)
+                    if expired:
+                        self.assertIn('cleanup_error', health['session'])
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    process.communicate(timeout=5)
+
     async def test_cancel_succeeds_through_a_new_helper_after_expiry_without_receipt(self):
         import server
         with tempfile.TemporaryDirectory() as folder:
