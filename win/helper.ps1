@@ -1,4 +1,7 @@
-param([switch]$DiagnosticOnly, [int]$LifetimeMinutes = 30)
+param([switch]$DiagnosticOnly, [ValidateRange(1,7200)][int]$IdleSeconds = 60,
+      [ValidateRange(0,120)][int]$LifetimeMinutes = 0)
+# Compatibility: the old option now controls idle time, never an active lease.
+if ($LifetimeMinutes -gt 0) { $IdleSeconds=$LifetimeMinutes*60 }
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . "$PSScriptRoot\pipe-common.ps1"
@@ -36,23 +39,22 @@ public class SkydivePipeLabel {
  }
 }
 '@
-$initialReceipt=$(if ($null -ne $script:session -and $script:session.phase -eq 'closed') { $script:session } else { $null })
-$deadline=[DateTime]::UtcNow.AddMinutes([Math]::Min(120,[Math]::Max(1,$LifetimeMinutes)))
+$script:lastActivity=Get-SessionTime
 Write-Host "Skydive MCP helper: administrator=$admin diagnosticOnly=$DiagnosticOnly"
 Write-Host 'Skydive task lifecycle only. A lease limits each owned session.'
 try {
-while ([DateTime]::UtcNow -lt $deadline) {
+while ($true) {
     Expire-Session
-    if ($null -ne $script:session -and $script:session.end_reason -eq 'lease_expired' -and $script:session -ne $initialReceipt) { return }
+    if (Test-HelperIdleExit $IdleSeconds) { return }
     $pipe=[IO.Pipes.NamedPipeServerStream]::new($pipeName,[IO.Pipes.PipeDirection]::InOut,1,[IO.Pipes.PipeTransmissionMode]::Byte,[IO.Pipes.PipeOptions]::Asynchronous,4096,4096,$security)
     try {
         [SkydivePipeLabel]::Apply($pipe.SafePipeHandle.DangerousGetHandle())
         $wait=$pipe.WaitForConnectionAsync()
         while (-not $wait.Wait(1000)) {
             Expire-Session
-            if ($null -ne $script:session -and $script:session.end_reason -eq 'lease_expired' -and $script:session -ne $initialReceipt) { return }
-            if ([DateTime]::UtcNow -ge $deadline) { return }
+            if (Test-HelperIdleExit $IdleSeconds) { return }
         }
+        $script:lastActivity=Get-SessionTime
         $requestJson=Read-Packet $pipe 65536
         $request=$requestJson | ConvertFrom-Json
         if ($request.action -eq 'shutdown') {

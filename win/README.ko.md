@@ -8,6 +8,8 @@ WSL에서 실행하는 Claude Code나 Codex가 Windows의 Skydive 앱에 작업�
 Windows UI Automation으로 실제 앱을 조작하며, 이미 로그인해 둔 ChatGPT/Skydive 세션을 그대로 사용합니다.
 비공식 프로젝트입니다. OpenAI와 관련이 없으며 공식 Skydive API를 사용하지 않습니다.
 
+> **Windows 시험판 v0.2.0-rc.1:** 팀원에게 전달할 때는 [팀 시험판 안내](../PILOT.ko.md)의 설치·확인·복구 절차부터 읽어 주세요.
+
 ## 이 MCP의 목적
 
 WSL에서 실행하는 Claude Code와 Codex는 명령을 실행하고 파일을 고칠 수 있지만, 화면에서만 조작할 수 있는 Windows 앱은 다루기 어렵습니다.
@@ -69,7 +71,7 @@ PC 한 대에서 몇 번 측정했을 때 짧은 메모장 작업은 34~93초, P
 ### 1. 코드와 의존성 받기
 
 ```bash
-git clone https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
+git clone --branch v0.2.0-rc.1 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
 cd ~/skydive-mcp
 uv sync --locked
 ```
@@ -131,7 +133,8 @@ Claude Code나 Codex를 다시 시작하고 `skydive_status`를 호출해 달라
 
 ```bash
 cd ~/skydive-mcp
-git pull
+git fetch --tags origin
+git switch --detach v0.2.0-rc.1
 uv sync --locked
 ```
 
@@ -183,8 +186,10 @@ skydive_finish(task_id, outcome="verified", evidence="Notepad shows: hello from 
 - `ttl_seconds`가 지나면 MCP 클라이언트의 연결이 끊겼더라도 보조 프로그램이 직접 실행한 Skydive 프로세스를 닫습니다. 결과를 확인할 시간까지 넉넉하게 잡습니다.
 - Skydive가 이미 열려 있으면 `skydive_run`은 시작을 거절합니다. `reuse_existing=true`를 지정하면 열려 있는 창을 사용하고, 끝난 뒤에도 닫지 않습니다.
 - ChatGPT 앱은 닫지 않습니다.
-- 작업을 끝내거나 취소하면 보통 보조 프로그램도 종료됩니다. 길어도 30분까지만 실행됩니다. 다시 실행할 때는 UAC 창이 다시 나타납니다. 작업을 끝내거나 취소할 때도 보조 프로그램이 필요합니다.
+- 작업을 끝내거나 취소하면 보통 보조 프로그램도 종료됩니다. 작업이나 요청이 없는 상태로 60초가 지나면 종료됩니다. 활성 작업이나 종료 실패로 남은 예약이 있으면 유지됩니다. 다시 실행할 때는 UAC 창이 다시 나타납니다. 작업을 끝내거나 취소할 때도 보조 프로그램이 필요합니다.
 - 보조 프로그램을 강제로 종료하거나 Windows가 멈추면, 보조 프로그램이 다시 실행될 때까지 제한 시간이 적용되지 않습니다.
+
+종료 실패는 `session.cleanup_error`에 남고 30초 간격으로 재시도합니다. 상태 조회와 즉시 취소 재시도가 가능합니다. `launch_unconfirmed`는 앱 종료 확인을 뜻하지 않습니다. [복구 안내](../PILOT.ko.md#실패-시-복구)를 확인하세요.
 
 ### 글 전송
 
@@ -229,7 +234,7 @@ WSL 쪽 폴더를 바꾸려면 서버의 환경 변수 `SKYDIVE_STATE_DIR`을 �
 | `Installed ChatGPT package not found.` | 지금 로그인한 Windows 계정에 ChatGPT 데스크톱 앱을 설치합니다. |
 | `Skydive did not expose a ready composer` | Skydive를 직접 열어 로그인되어 있는지, 입력란이 보이는지 확인합니다. |
 | `Skydive input submission contract changed.` | 입력란 안내 문구가 예상한 영어 문구와 다릅니다. 표시 언어나 앱 버전이 다를 수 있습니다. |
-| `Existing or read-only Skydive draft preserved.` | Skydive 입력란에 있는 글을 지웁니다. |
+| `Existing Skydive draft preserved` / `Skydive input is read-only` | Skydive 입력란에 있는 글을 지웁니다. |
 | `Release modifier keys before submission.` | Shift, Ctrl, Alt, Windows 키 중 하나가 눌려 있었습니다. 키에서 손을 뗍니다. |
 | `Selected window changed or is unavailable` | `window` 없이 `skydive_observe`를 호출하고 창을 다시 선택합니다. |
 | `No matching active Skydive reservation.` | 제한 시간이 지났을 수 있습니다. `skydive_finish`나 `skydive_cancel`로 작업을 닫습니다. |
@@ -255,6 +260,9 @@ cd ~/skydive-mcp
 cp win/test_windows.ps1 "/mnt/c/Users/YOUR_WINDOWS_USER/AppData/Local/SkydiveMcp/"
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File 'C:\Users\YOUR_WINDOWS_USER\AppData\Local\SkydiveMcp\test_windows.ps1'
 ```
+
+[test_lifecycle.ps1](test_lifecycle.ps1)은 실행 불확실성, 종료 실패·재시도, 프로세스 신원, 중복 전송 방지, 유휴 종료를 모의 프로세스·시계로 검사합니다. 저장소 루트에서 Windows PowerShell의 `-ExecutionPolicy RemoteSigned -File win\test_lifecycle.ps1`로 실행합니다. 실제 데스크톱을 조작하지 않습니다.
+
 
 ## 파일 구성
 

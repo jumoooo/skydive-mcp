@@ -8,6 +8,8 @@ Claude Code나 Codex가 Skydive 앱에 작업을 맡기고, 결과를 확인한 
 
 > **Mac 지원은 실험용입니다.** 쓰려면 수정이 필요할 수 있습니다.
 
+> **Windows 시험판 v0.2.0-rc.1:** [팀원 설치·확인·복구 안내](PILOT.ko.md). 소수 개발자의 감독하 시험용입니다. [검증 범위](VALIDATION.md)를 함께 확인하세요.
+
 | 운영체제 | 상태 | 설치 |
 |---|---|---|
 | Windows(WSL에서 Claude Code나 Codex 실행) | 실제 PC에서 사용해 봄 | [Windows 안내](win/README.ko.md) |
@@ -61,7 +63,7 @@ Windows PC 한 대에서 몇 번 측정했을 때 짧은 메모장 작업은 34~
 코드와 의존성을 받은 뒤 사용하는 컴퓨터에 맞는 안내를 따릅니다. Windows에서는 WSL에서 실행합니다.
 
 ```bash
-git clone https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
+git clone --branch v0.2.0-rc.1 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
 cd ~/skydive-mcp
 uv sync --locked
 ```
@@ -71,7 +73,7 @@ uv sync --locked
 
 폴더 전체를 함께 둡니다. `win/`이나 `mac/`만 따로 떼어 쓸 수는 없습니다.
 
-**이전 버전을 Windows에 설치했다면** 보조 파일의 위치가 `win/`으로 바뀌었습니다. `server.py`의 위치가 같고 환경 변수는 Windows 폴더에 복사해 둔 파일을 가리키므로, 등록한 설정은 그대로 두어도 됩니다. 열려 있는 작업을 끝내거나 취소하고 `git pull`과 `uv sync --locked`를 실행한 뒤 클라이언트를 다시 시작합니다.
+**이전 버전을 Windows에 설치했다면** 보조 파일의 위치가 `win/`으로 바뀌었습니다. `server.py`의 위치가 같고 환경 변수는 Windows 폴더에 복사해 둔 파일을 가리키므로, 등록한 설정은 그대로 두어도 됩니다. 열려 있는 작업을 끝내거나 취소하고 [버전 고정 업데이트 절차](PILOT.ko.md#업데이트와-되돌리기)를 따라 Windows 보조 파일 7개를 모두 다시 복사한 뒤 클라이언트를 다시 시작합니다.
 
 ## 도구
 

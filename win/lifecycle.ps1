@@ -4,6 +4,15 @@ $script:session=$null
 if (Test-Path $script:sessionPath) {
     $script:session=Get-Content -Raw $script:sessionPath | ConvertFrom-Json
 }
+function Get-SessionTime { return [DateTime]::UtcNow }
+function Set-SessionField([string]$name, $value) {
+    $script:session | Add-Member -NotePropertyName $name -NotePropertyValue $value -Force
+}
+function Test-HelperIdleExit([int]$idleSeconds) {
+    $now=Get-SessionTime
+    if (Test-ActiveSession) { $script:lastActivity=$now; return $false }
+    return (($now - $script:lastActivity).TotalSeconds -ge $idleSeconds)
+}
 function Save-Session {
     $temp=$script:sessionPath+'.tmp'
     $script:session | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 $temp
@@ -19,28 +28,56 @@ function Get-OwnedApp {
 }
 function Close-Session([string]$reason) {
     if (-not (Test-ActiveSession)) { return }
-    $script:session.phase='closing'; Save-Session
-    if ($script:session.owned) {
-        $app=Get-OwnedApp
-        if ($null -ne $app) {
-            # Stop only the exact process launched by this bridge, never ChatGPT.
-            $app.Kill()
-            if (-not $app.WaitForExit(5000)) { throw 'Owned Skydive process did not exit.' }
-        }
-        $script:session.cleanup='owned_process_exited'
-    } else { $script:session.cleanup='borrowed_process_preserved' }
-    $script:session.phase='closed'; $script:session.end_reason=$reason
+    $script:session.phase='closing'
+    Set-SessionField 'cleanup_reason' $reason
     Save-Session
+    try {
+        if ($script:session.owned) {
+            if (-not $script:session.pid) {
+                # Legacy records have no attempt marker: absence is not proof of no launch.
+                if ($script:session.launch_attempted -ceq $false) {
+                    $script:session.cleanup='no_launch_attempted'
+                } else {
+                    $script:session.cleanup='launch_unconfirmed'
+                    Set-SessionField 'cleanup_warning' 'No process identity was recorded. Skydive may still be open; inspect it manually. No process was killed.'
+                }
+            } else {
+                $app=Get-OwnedApp
+                if ($null -ne $app) {
+                    # Stop only the exact recorded process, never ChatGPT or a replacement.
+                    $app.Kill()
+                    if (-not $app.WaitForExit(5000)) { throw 'Owned Skydive process did not exit.' }
+                }
+                $script:session.cleanup='owned_process_exited'
+            }
+        } else { $script:session.cleanup='borrowed_process_preserved' }
+        Set-SessionField 'cleanup_error' $null
+        Set-SessionField 'cleanup_retry_at' $null
+        $script:session.phase='closed'; $script:session.end_reason=$reason
+        Save-Session
+    } catch {
+        Set-SessionField 'cleanup_error' $_.Exception.Message
+        Set-SessionField 'cleanup_retry_at' (Get-SessionTime).AddSeconds(30).ToString('o')
+        Save-Session
+        throw
+    }
 }
 function Expire-Session {
-    if ((Test-ActiveSession) -and [DateTime]::UtcNow -ge [DateTime]::Parse($script:session.expires_at).ToUniversalTime()) {
-        Close-Session 'lease_expired'
+    if (-not (Test-ActiveSession)) { return }
+    $now=Get-SessionTime
+    if ($script:session.phase -ne 'closing' -and $now -lt [DateTime]::Parse($script:session.expires_at).ToUniversalTime()) { return }
+    if ($script:session.cleanup_retry_at -and $now -lt [DateTime]::Parse($script:session.cleanup_retry_at).ToUniversalTime()) { return }
+    $reason=if ($script:session.cleanup_reason) { [string]$script:session.cleanup_reason } else { 'lease_expired' }
+    try { Close-Session $reason } catch {
+        # Close-Session retains the reservation and durable error for health/end.
+        # A disk failure is also reported, without taking the helper offline.
+        Write-Warning ('Lease cleanup failed: ' + $_.Exception.Message)
     }
 }
 function Invoke-Lifecycle($request) {
-    Expire-Session
+    if ($request.action -notin @('health','end')) { Expire-Session }
     if ($request.action -eq 'health') {
-        return @{ok=$true;status='ready';session=$script:session;protocol=1}
+        return @{ok=$true;status='ready';session=$script:session;protocol=1;helper_version='0.2.0rc1'}
     }
     if ($request.action -eq 'begin') {
         if (Test-ActiveSession) { throw 'Another Skydive task is reserved. Inspect its status; do not retry submission.' }
@@ -55,11 +92,12 @@ function Invoke-Lifecycle($request) {
         $expected=Join-Path $package.InstallLocation 'app\resources\skydive\Skydive.exe'
         if ($apps.Count -eq 1 -and $apps[0].Path -ne $expected) { throw 'Running Skydive path does not match installed package.' }
         $owned=($apps.Count -eq 0)
-        $script:session=[pscustomobject]@{task_id=[string]$request.task_id;phase='starting';owned=$owned;pid=$null;started=$null;path=$null;expires_at=[DateTime]::UtcNow.AddSeconds($ttl).ToString('o');cleanup=$null;end_reason=$null}
+        $script:session=[pscustomobject]@{task_id=[string]$request.task_id;phase='starting';owned=$owned;pid=$null;started=$null;path=$null;expires_at=(Get-SessionTime).AddSeconds($ttl).ToString('o');cleanup=$null;end_reason=$null;launch_attempted=$false;cleanup_error=$null;cleanup_retry_at=$null}
         Save-Session
         if ($owned) {
             $launcher=Join-Path $package.InstallLocation 'app\ChatGPT.exe'
             if (-not (Test-Path $launcher)) { throw 'Installed ChatGPT launcher missing.' }
+            $script:session.launch_attempted=$true; Save-Session
             Start-Process -FilePath $launcher -ArgumentList '--open-skydive' | Out-Null
             for ($n=0;$n -lt 60;$n++) {
                 Start-Sleep -Milliseconds 100
@@ -87,6 +125,7 @@ function Invoke-Lifecycle($request) {
         Close-Session ([string]$request.reason)
         return @{ok=$true;session=$script:session;remote_completion='unknown'}
     }
+    if ($script:session.phase -eq 'closing') { throw 'Cleanup pending; inspect health and retry end. Submission is forbidden.' }
     $app=Get-OwnedApp
     if ($null -eq $app) { throw 'Reserved Skydive process has exited.' }
     if ($request.action -eq 'run') {

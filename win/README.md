@@ -8,6 +8,8 @@ A local MCP server that lets Claude Code or Codex, running in WSL, hand one task
 It drives the real app through Windows UI Automation and uses the ChatGPT/Skydive session you are already signed in to.
 This is an unofficial project. It is not affiliated with OpenAI and does not use an official Skydive API.
 
+> **Windows pilot v0.2.0-rc.1:** Start with the [team pilot guide](../PILOT.md) for acceptance, data handling and recovery.
+
 ## What it is for
 
 Claude Code and Codex in WSL can run commands and edit files, but some Windows apps can only be operated on screen.
@@ -69,7 +71,7 @@ Run every command in a WSL terminal. Replace `YOUR_WSL_USER` and `YOUR_WINDOWS_U
 ### 1. Get the code and its dependencies
 
 ```bash
-git clone https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
+git clone --branch v0.2.0-rc.1 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
 cd ~/skydive-mcp
 uv sync --locked
 ```
@@ -131,7 +133,8 @@ Finish or cancel any open task first. Then run the commands below, repeat step 2
 
 ```bash
 cd ~/skydive-mcp
-git pull
+git fetch --tags origin
+git switch --detach v0.2.0-rc.1
 uv sync --locked
 ```
 
@@ -183,7 +186,8 @@ skydive_finish(task_id, outcome="verified", evidence="Notepad shows: hello from 
 - When `ttl_seconds` runs out, the helper closes the Skydive process it started, even if the MCP client is gone. Allow enough time to check the result as well.
 - If Skydive was already open, `skydive_run` refuses to start. With `reuse_existing=true` it uses that window and leaves it open afterwards.
 - ChatGPT itself is not closed.
-- The helper is normally told to stop when you finish or cancel, and runs for 30 minutes at most. Starting it again shows the UAC prompt again. Finish and cancel also need the helper.
+- The helper is normally told to stop when you finish or cancel, and exits after 60 seconds with no active reservation or requests. Active leases and pending cleanup keep it alive. Starting it again shows the UAC prompt again. Finish and cancel also need the helper.
+- Cleanup errors stay in `session.cleanup_error`; automatic retries wait 30 seconds. Status remains readable and finish/cancel can retry immediately. An unknown launch returns `launch_unconfirmed`, not proof of termination. See the [recovery guide](../PILOT.md#recovery).
 - If the helper is killed or Windows stops, the time limit is not enforced until the helper runs again.
 
 ### Submitting text
@@ -229,7 +233,7 @@ After a failed `skydive_run`, the task usually stays open. Fix the cause, then c
 | `Installed ChatGPT package not found.` | Install the ChatGPT desktop app for the Windows account you are signed in to. |
 | `Skydive did not expose a ready composer` | Open Skydive by hand and check that it is signed in and shows its input. |
 | `Skydive input submission contract changed.` | The input hint is not the expected English text. The display language or the app version may differ. |
-| `Existing or read-only Skydive draft preserved.` | Clear the text in the Skydive input box. |
+| `Existing Skydive draft preserved` / `Skydive input is read-only` | Clear the text in the Skydive input box. |
 | `Release modifier keys before submission.` | Shift, Ctrl, Alt or a Windows key was held down. Release it. |
 | `Selected window changed or is unavailable` | Call `skydive_observe` without `window` and choose again. |
 | `No matching active Skydive reservation.` | The time limit may have run out. Close the task with `skydive_finish` or `skydive_cancel`. |
@@ -255,6 +259,9 @@ cd ~/skydive-mcp
 cp win/test_windows.ps1 "/mnt/c/Users/YOUR_WINDOWS_USER/AppData/Local/SkydiveMcp/"
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File 'C:\Users\YOUR_WINDOWS_USER\AppData\Local\SkydiveMcp\test_windows.ps1'
 ```
+
+[test_lifecycle.ps1](test_lifecycle.ps1) exercises launch uncertainty, cleanup failures/backoff, process identity, submission deduplication and idle lifetime with simulated processes and clock. Run it in Windows PowerShell with `-ExecutionPolicy RemoteSigned -File win\test_lifecycle.ps1` from the repository root. It does not control the desktop.
+
 
 ## Files
 
