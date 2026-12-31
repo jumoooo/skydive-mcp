@@ -1,4 +1,4 @@
-# Windows team pilot — v0.2.0-rc.1
+# Windows team pilot — v0.2.0-rc.2
 
 [한국어 운영 안내](PILOT.ko.md)
 
@@ -7,12 +7,12 @@ This prerelease is for 1–2 Windows + WSL developers supervising short desktop 
 ## Install a pinned version
 
 ```bash
-git clone --branch v0.2.0-rc.1 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp-pilot
+git clone --branch v0.2.0-rc.2 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp-pilot
 cd ~/skydive-mcp-pilot
 uv sync --locked
 ```
 
-Follow the [Windows guide](win/README.md), replacing its example server directory with `skydive-mcp-pilot`. Copy all seven Windows helper files. Keep the entire repository together. Reconnect your client; `skydive_status.server_version` must be `0.2.0rc1`. When the helper is running, `helper.helper_version` must match. Replacing disk files does not reload existing connections.
+Follow the [Windows guide](win/README.md), replacing its example server directory with `skydive-mcp-pilot`. Copy all seven Windows helper files. Keep the entire repository together. Reconnect your client; `skydive_status.server_version` must be `0.2.0rc2`. When the helper is running, `helper.helper_version` must match. Replacing disk files does not reload existing connections.
 
 You need working Skydive access in the Windows ChatGPT app, WSL interop, the English Skydive UI, and UAC approval using the same Windows administrator account. Check [official availability](https://learn.chatgpt.com/docs/features/skydive); installing this bridge does not grant access.
 
@@ -39,8 +39,14 @@ The MCP stores prompts, outcomes, evidence and images under `~/.local/state/skyd
 
 ## Update or roll back
 
-Stop new work in both clients. Finish/cancel the active ID and verify no reservation and no running helper. Record `git rev-parse HEAD`; privately back up the installation and seven Windows files. Fetch tags, switch to the reviewed tag with `git switch --detach v0.2.0-rc.1`, run `uv sync --locked`, and copy **all seven** Windows files again. Preserve `session.json`. Restart client connections and repeat the acceptance task. Never force over local changes.
+Stop new work in both clients. Finish/cancel the active ID and verify no reservation and no running helper. Record `git rev-parse HEAD`; privately back up the installation and seven Windows files. Fetch tags, switch to the reviewed tag with `git switch --detach v0.2.0-rc.2`, run `uv sync --locked`, and copy **all seven** Windows files again. Preserve `session.json`. Restart client connections and repeat the acceptance task. Never force over local changes.
 
 To roll back, first stop tasks/helper, then restore the recorded previous revision, dependencies and Windows files together. Do not overwrite current state with old task/session records.
 
 See [VALIDATION.md](VALIDATION.md) for measured results. Another teammate's PC, real Mac behavior, broader Windows/language coverage and unattended work remain unverified. Docker does not replace native GUI/permission tests.
+
+## Identity and remote-client diagnostics (rc2)
+
+Windows uses `QueryFullProcessImageName` with limited query rights instead of `Get-Process.Path`, which can be null for a valid running app. The exact installed path and process start time remain checked. Transient identity lookup waits up to 60 polls without relaunching or resending. A readable wrong path is still refused.
+
+Inspect `session.identity_diagnostic` for expected/actual image path, query errors and helper/app Windows session IDs. A missing composer retains `session.ui_diagnostic`. Do not disable identity checks. The helper and Skydive must run in the same signed-in desktop session; remote SSH tool discovery alone does not prove GUI access. Use the same WSL user and state folder as other clients. UAC may still require local approval. Local rc2 acceptance passed with a borrowed app; the Muse/Tailscale/SSH path requires separate acceptance.

@@ -19,11 +19,64 @@ function Save-Session {
     Move-Item -Force $temp $script:sessionPath
 }
 function Test-ActiveSession { return ($null -ne $script:session -and $script:session.phase -ne 'closed') }
+# Query the executable with limited process-query rights. Get-Process.Path uses
+# module inspection and can be null for a valid, running packaged application.
+if (-not ('SkydiveProcessImage' -as [type])) {
+    Add-Type @'
+using System; using System.ComponentModel; using System.Text; using System.Runtime.InteropServices;
+public static class SkydiveProcessImage {
+ [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint rights,bool inherit,uint pid);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool QueryFullProcessImageName(IntPtr process,uint flags,StringBuilder name,ref uint length);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+ public static string Read(int pid) {
+  IntPtr handle=OpenProcess(0x1000,false,(uint)pid);
+  if(handle==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+  try {
+   uint length=32768; var name=new StringBuilder((int)length);
+   if(!QueryFullProcessImageName(handle,0,name,ref length))throw new Win32Exception(Marshal.GetLastWin32Error());
+   if(length==0)throw new InvalidOperationException("Process image path is unavailable.");
+   return name.ToString();
+  } finally { CloseHandle(handle); }
+ }
+}
+'@
+}
+function Get-SkydiveImagePath([int]$processId) { return [SkydiveProcessImage]::Read($processId) }
+function Get-HelperSessionId { return [Diagnostics.Process]::GetCurrentProcess().SessionId }
+function Wait-SkydiveIdentity([string]$expected) {
+    $script:identityDiagnostic=@{expected_path=$expected;query_method='QueryFullProcessImageName';helper_session=Get-HelperSessionId}
+    for ($attempt=0;$attempt -lt 60;$attempt++) {
+        $apps=@(Get-Process -Name Skydive -ErrorAction SilentlyContinue)
+        $script:identityDiagnostic.process_count=$apps.Count
+        if ($apps.Count -gt 1) { throw 'Multiple Skydive instances; cannot select safely.' }
+        if ($apps.Count -eq 1) {
+            $app=$apps[0]
+            $script:identityDiagnostic.pid=$app.Id
+            $script:identityDiagnostic.actual_path=$null
+            $script:identityDiagnostic.query_error=$null
+            $imagePath=$null; $started=$null; $appSession=$null
+            try {
+                $imagePath=Get-SkydiveImagePath $app.Id
+                $started=$app.StartTime.ToUniversalTime().ToString('o')
+                $appSession=$app.SessionId
+            } catch { $script:identityDiagnostic.query_error=$_.Exception.Message }
+            $script:identityDiagnostic.actual_path=$imagePath
+            $script:identityDiagnostic.app_session=$appSession
+            if (-not [string]::IsNullOrEmpty($imagePath)) {
+                if ($imagePath -ne $expected) { throw 'Skydive executable path mismatch; inspect session.identity_diagnostic. No prompt was sent.' }
+                if ($null -ne $appSession -and $appSession -ne $script:identityDiagnostic.helper_session) { throw 'Skydive and helper are in different Windows desktop sessions. Start the helper in the signed-in desktop session.' }
+                if ($started -and $null -ne $appSession) { return @{app=$app;path=$imagePath;started=$started;session_id=$appSession} }
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'Skydive process identity unavailable after waiting; inspect session.identity_diagnostic. No prompt was sent.'
+}
 function Get-OwnedApp {
     if (-not $script:session.pid) { return $null }
     $app=Get-Process -Id $script:session.pid -ErrorAction SilentlyContinue
     if ($null -eq $app) { return $null }
-    if ($app.ProcessName -ne 'Skydive' -or $app.StartTime.ToUniversalTime().ToString('o') -ne $script:session.started -or $app.Path -ne $script:session.path) { throw 'Process identity changed; refusing to control it.' }
+    if ($app.ProcessName -ne 'Skydive' -or $app.StartTime.ToUniversalTime().ToString('o') -ne $script:session.started -or (Get-SkydiveImagePath $app.Id) -ne $script:session.path) { throw 'Process identity changed; refusing to control it.' }
     return $app
 }
 function Close-Session([string]$reason) {
@@ -77,7 +130,7 @@ function Expire-Session {
 function Invoke-Lifecycle($request) {
     if ($request.action -notin @('health','end')) { Expire-Session }
     if ($request.action -eq 'health') {
-        return @{ok=$true;status='ready';session=$script:session;protocol=1;helper_version='0.2.0rc1'}
+        return @{ok=$true;status='ready';session=$script:session;protocol=1;helper_version='0.2.0rc2';helper_session=(Get-HelperSessionId)}
     }
     if ($request.action -eq 'begin') {
         if (Test-ActiveSession) { throw 'Another Skydive task is reserved. Inspect its status; do not retry submission.' }
@@ -90,7 +143,6 @@ function Invoke-Lifecycle($request) {
         $package=Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
         if ($null -eq $package) { throw 'Installed ChatGPT package not found.' }
         $expected=Join-Path $package.InstallLocation 'app\resources\skydive\Skydive.exe'
-        if ($apps.Count -eq 1 -and $apps[0].Path -ne $expected) { throw 'Running Skydive path does not match installed package.' }
         $owned=($apps.Count -eq 0)
         $script:session=[pscustomobject]@{task_id=[string]$request.task_id;phase='starting';owned=$owned;pid=$null;started=$null;path=$null;expires_at=(Get-SessionTime).AddSeconds($ttl).ToString('o');cleanup=$null;end_reason=$null;launch_attempted=$false;cleanup_error=$null;cleanup_retry_at=$null}
         Save-Session
@@ -99,24 +151,29 @@ function Invoke-Lifecycle($request) {
             if (-not (Test-Path $launcher)) { throw 'Installed ChatGPT launcher missing.' }
             $script:session.launch_attempted=$true; Save-Session
             Start-Process -FilePath $launcher -ArgumentList '--open-skydive' | Out-Null
-            for ($n=0;$n -lt 60;$n++) {
-                Start-Sleep -Milliseconds 100
-                $apps=@(Get-Process -Name Skydive -ErrorAction SilentlyContinue)
-                if ($apps.Count -eq 1) { break }
-            }
-            if ($apps.Count -ne 1) { throw 'Skydive launch outcome unknown. Inspect before retrying.' }
         }
-        $app=$apps[0]
-        if ($app.Path -ne $expected) { throw 'Launched process does not match installed Skydive.' }
-        $script:session.pid=$app.Id; $script:session.started=$app.StartTime.ToUniversalTime().ToString('o'); $script:session.path=$app.Path
-        Save-Session
+        try {
+            $identity=Wait-SkydiveIdentity $expected
+            $app=$identity.app
+            $script:session.pid=$app.Id; $script:session.started=$identity.started; $script:session.path=$identity.path
+            Set-SessionField 'identity_diagnostic' $script:identityDiagnostic
+            Save-Session
+        } catch {
+            Set-SessionField 'identity_diagnostic' $script:identityDiagnostic
+            Save-Session
+            throw
+        }
         for ($n=0;$n -lt 20;$n++) {
             $view=(& $handler -RequestJson '{"action":"inspect"}') | ConvertFrom-Json
             $controls=@($view.nodes | Where-Object { $_.automation_id -in @('Rest','TaskText') -and -not $_.offscreen })
             if ($view.ok -and $controls.Count -gt 0) { break }
             Start-Sleep -Milliseconds 150
         }
-        if (-not $view.ok -or $controls.Count -eq 0) { throw 'Skydive did not expose a ready composer; reservation retained.' }
+        if (-not $view.ok -or $controls.Count -eq 0) {
+            Set-SessionField 'ui_diagnostic' @{helper_session=Get-HelperSessionId;app_session=$app.SessionId;inspection_ok=$view.ok;inspection_error=$view.error;visible_controls=@($view.nodes | Where-Object { -not $_.offscreen } | ForEach-Object { $_.automation_id })}
+            Save-Session
+            throw 'Skydive did not expose a ready composer; reservation retained. Inspect session.ui_diagnostic and the signed-in desktop.'
+        }
         $script:session.phase='ready'; Save-Session
         return @{ok=$true;session=$script:session}
     }

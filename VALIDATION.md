@@ -1,4 +1,39 @@
-# Validation — v0.2.0-rc.1
+# Validation — v0.2.0-rc.2
+
+Checked on 2026-12-31 after reports of process-path rejection through Muse/SSH.
+
+| Current rc2 check | Result |
+|---|---|
+| Python 3.13 unit tests | 57 passed; 1 Apple-framework test skipped |
+| Windows identity tests, including native lookup and simulated cold launch | 10 passed |
+| Existing Windows lifecycle / draft / invalid capture tests | 15 / 9 / 5 passed |
+| Focused Ruff and diff whitespace | Passed |
+| Real read-only reuse of existing Skydive through updated administrator helper | Native path matched package; composer controls found; borrowed app preserved |
+| Real MCP Notepad task with `reuse_existing=true` | One submission, selected-window image verified, reservation released, helper shutdown acknowledged; existing Skydive preserved |
+
+## Reproduced defect and fix
+
+On the running Skydive process, a 64-bit Windows PowerShell `Get-Process.Path` query returned null while `QueryFullProcessImageName` returned the exact installed `OpenAI.Codex_26.1218.14179.0` image path. The old code treated a null path as a mismatch. The new regression fails against rc1 and passes with native image lookup. This reproduces a defect consistent with the report; the old failed launches did not record their actual path, so their exact query outcome cannot be proved retrospectively.
+
+The fix retains exact image-path/start-time checks, rejects multiple processes and different Windows desktop sessions, and waits through temporary identity-read failures without another launch. Tests cover a real path mismatch, unavailable query, bounded retry, and simulated cold start with a null .NET Path. Diagnostics now distinguish missing identity from a known mismatch.
+
+The native query is documented by [Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew). It uses `PROCESS_QUERY_LIMITED_INFORMATION`; no identity-validation bypass or privilege-policy change was added.
+
+## Live rc2 evidence and limits
+
+At 05:54:47 UTC, a selected Notepad-window image showed `SKYDIVE_RC2_IDENTITY_OK` once on one line and 23 characters. Finish recorded visual evidence, `borrowed_process_preserved` and `shutdown_acknowledged`; status then showed no task and helper standby. The app had already been opened during the remote tests, so it was preserved. Prior tabs remained visible, but their contents were not compared.
+
+This validates local MCP use of the existing app. A fresh rc2 launch was tested with simulated processes, not by closing the user's existing app. Muse/Tailscale/SSH end-to-end acceptance is still pending. The earlier composer failure's exact cause is not established; its next occurrence will retain UI diagnostics. Mac remains untested on real hardware. No private screenshots or task records are published.
+
+Run the new Windows regression alongside the existing checks:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File win\test_identity.ps1
+```
+
+---
+
+# Historical validation — v0.2.0-rc.1
 
 Checked on 2026-12-31. Windows pilot only; Mac remains experimental.
 
