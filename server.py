@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import fcntl
 import json
 import os
+import tomllib
 from pathlib import Path
 from typing import Literal
 import uuid
@@ -22,6 +23,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 
 ROOT = Path(__file__).resolve().parent
+VERSION = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['version']
 STATE = Path(os.environ.get('SKYDIVE_STATE_DIR', str(Path.home() / '.local/state/skydive-mcp')))
 server = MCPServer('skydive', instructions=(
     'Use Skydive only for user-authorized desktop work: run -> observe -> verify -> finish. '
@@ -142,7 +144,7 @@ async def skydive_status() -> dict:
     The helper enforces the lease even when the MCP client disconnects.
     """
     with store.lock():
-        result = {'ok': True, 'task': store.read(), 'native_completion': 'unknown'}
+        result = {'ok': True, 'server_version': VERSION, 'task': store.read(), 'native_completion': 'unknown'}
         try:
             result['helper'] = {'available': True, **await call_backend('health')}
         except BridgeError as exc:

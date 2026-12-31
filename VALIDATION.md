@@ -1,38 +1,61 @@
-# Validation
+# Validation — v0.2.0-rc.1
 
-Checked on 2026-12-30, including the follow-up recovery and persistence fixes after PR #1 was merged.
-No request was sent to the Skydive app in any of these checks. The failure-recovery integration check called the MCP run tool with the desktop backend deliberately unconfigured.
+Checked on 2026-12-31. Windows pilot only; Mac remains experimental.
 
 | Check | Result |
 |---|---|
-| Python tests on Linux: task lifecycle, macOS helper, simulated Apple calls, Unix socket and state-file failures | 57 passed |
-| Test that loads the real Apple frameworks | 1 skipped (needs macOS) |
-| MCP server over stdio on Linux, no Windows client configured | 5 tools listed, status reports the missing setting |
-| MCP setup failure → cancel → status, using an isolated state folder and no Windows client | Cancellation succeeded, reservation released, no desktop action |
-| MCP server over stdio with the existing Windows client, after the recovery fixes | 5 tools listed, status `standby`, no app opened |
-| Python compilation, focused Ruff checks and diff whitespace | Passed |
-| Windows text comparison cases, before the later macOS fixes | 9 passed |
-| Windows invalid capture requests, before the later macOS fixes | 5 passed |
+| Python lifecycle, macOS simulations, Unix socket and durable state tests on Linux | 57 passed; 1 real-Apple-framework test skipped |
+| Windows PowerShell lifecycle regressions with simulated processes/clock | 15 passed; no desktop actions |
+| Windows PowerShell draft comparison / invalid capture requests | 9 / 5 passed |
+| Actual Windows helper subprocess, diagnostic mode, 2-second idle timeout | Exited with code 0; no task submitted |
+| Clean source export, new Python 3.11.16 environment, `uv sync --locked` | Install passed; 5 MCP tools; 57 tests passed / 1 Mac test skipped |
+| Python 3.13 environment, compilation, focused Ruff and whitespace checks | Passed |
+| Tracked-tree credential/path pattern and accidental artifact scan | No matches in 43 files; not a full history or security audit |
+| New MCP stdio connection + updated Windows helper + real Notepad | Delivery, selected-window image verification, finish, helper shutdown and empty status confirmed |
 
-No code file in `win/` changed in these follow-up fixes. Shared MCP persistence and cancellation did change.
+## Windows lifecycle evidence
 
-## Recovery regression checks
+`win/test_lifecycle.ps1` failed against the previous implementation because an uncertain launch was recorded as `owned_process_exited`. It passes with the fixes. The tests also cover known pre-launch failure versus legacy/unknown launch, borrowed-process preservation, cleanup errors round-tripped through the real JSON writer in an isolated directory, readable health during failure, 30-second retry backoff, immediate explicit retry, automatic retry before the original lease expires, recovery after failure, PID-reuse rejection, durable intent before launch/send, and refusal to send twice after a lost response.
 
-The new tests cover cancellation after helper startup failure, retaining reservations after an uncertain app-start response, conservative recovery of old records, preserving another remote session, and recording helper shutdown errors separately from confirmed app cleanup.
+A simulated clock verifies that a helper older than 30 minutes remains alive for an active task or pending cleanup and exits only after an idle interval. This is not a 30-minute real desktop soak test. A real diagnostic helper subprocess separately confirms that the actual serving loop exits when idle.
 
-File-sync failure injection verifies that a failed write preserves the previous record, removes its temporary file and prevents the next desktop action. A new record has mode 0600 before replacement. File and parent-directory syncs are requested before continuing; these tests do not simulate a physical power failure.
+Windows cleanup without a recorded process identity now says `launch_unconfirmed` and warns that Skydive may remain open. It does not claim termination or kill an unidentified process. A launch that has not been attempted is distinguished as `no_launch_attempted`.
 
-Real helper subprocesses and Unix sockets, with simulated native calls, verify that a helper older than 30 minutes stays reachable for an active task or failed cleanup, that an idle helper exits, and that startup waits through a five-second recovery cleanup. The helper-age test uses a simulated monotonic clock. None of these subprocess tests needs Apple frameworks or launches Skydive.
+## Actual Notepad acceptance
 
-Run the automated checks with:
+Windows ChatGPT package: `OpenAI.Codex_26.1218.14179.0`. MCP version: `0.2.0rc1`. One local Windows/WSL machine; fresh stdio connection, existing ChatGPT login.
+
+- The first attempt at 04:53 UTC was rejected by the combined existing-draft/read-only input guard **before SetValue or Enter**. It was inspected and cancelled; no automatic resend occurred. Its exact UI cause was not determined. The diagnostic messages now distinguish those conditions without exposing draft contents.
+- A distinct acceptance task at 04:55 UTC submitted successfully once. The input safety checks were retained.
+- At 04:56:17 UTC, a selected Notepad-window image visibly showed `SKYDIVE_RC1_ACCEPTANCE_OK` once on one line. The status bar showed 25 characters and the title had an unsaved marker. Capture size: 2072 × 1064, not clipped. No full-monitor capture was requested.
+- Finish recorded the calling agent's visual evidence, `owned_process_exited` and `shutdown_acknowledged`. Subsequent status showed no task and helper `standby`.
+- The test document was left open. Another untitled tab was visible, but its contents were not compared before/after; preservation of every prior document is not claimed.
+
+Local evidence is intentionally excluded from the public repository/release. This is one successful acceptance, not evidence of a general reliability rate. The observed first-run refusal remains a pilot limitation.
+
+## Running the checks
 
 ```bash
 uv run --locked python -m unittest discover -q -p 'test_*.py'
 uv run --locked python test_bridge.py
 ```
 
-## Not tested
+The default stdio check lists the five tools and reads status; it does not submit a desktop task. Set `SKYDIVE_WINDOWS_CLIENT` to the actual Windows path to inspect that helper.
 
-- Anything on a real Mac: opening Skydive, typing, sending, capturing, finishing, permissions, Retina and multiple displays. The steps are in [live acceptance](mac/README.md#live-acceptance).
-- The GitHub Actions template in [mac/platform-checks.workflow.yml](mac/platform-checks.workflow.yml). It is not active.
-- A full Skydive task on Windows after the code moved to `win/`.
+Run these in Windows PowerShell from the repository root (or copy the `win/` files together to a Windows temporary folder):
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File win\test_lifecycle.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File win\test_windows.ps1
+```
+
+Python file-sync failure tests verify that failed writes preserve the previous record and prevent the next desktop action. Mac helper subprocess tests use simulated native calls. Neither test simulates physical power loss or native macOS UI behavior.
+
+## Not verified
+
+- Installation or real tasks on another teammate's PC; native Windows Python is unsupported (the client runs in WSL).
+- Real macOS launch, typing, permissions, capture, Retina/multiple displays, finish and cancellation. See [Mac acceptance](mac/README.md#live-acceptance).
+- Long unattended use, arbitrary app workflows, broader Windows app versions/languages, physical power loss, or a full independent security audit.
+- Automatic GitHub CI. [The workflow template](mac/platform-checks.workflow.yml) is inactive; the publishing credential cannot modify workflows. The checks above were run locally.
+
+See the [pilot guide](PILOT.md) before sharing with teammates.

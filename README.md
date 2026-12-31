@@ -8,6 +8,8 @@ This is an unofficial project. It is not affiliated with OpenAI and does not use
 
 > **Mac support is experimental.** It has never been run on a real Mac with Skydive. Only automated tests with simulated desktop actions have been run. Expect it to need fixes.
 
+> **Windows pilot v0.2.0-rc.1:** [Team installation, acceptance and recovery](PILOT.md). Limited supervised testing; see [validation evidence](VALIDATION.md).
+
 | Platform | Status | Setup |
 |---|---|---|
 | Windows, with Claude Code or Codex in WSL | Used on a real PC | [Windows guide](win/README.md) |
@@ -61,7 +63,7 @@ In a few runs on one Windows PC, a short Notepad task took 34 to 93 seconds, and
 Get the code and its dependencies, then follow the guide for your computer. On Windows, run this in WSL.
 
 ```bash
-git clone https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
+git clone --branch v0.2.0-rc.1 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
 cd ~/skydive-mcp
 uv sync --locked
 ```
@@ -71,7 +73,7 @@ uv sync --locked
 
 Keep the whole folder together. `win/` and `mac/` do not work on their own.
 
-**If you installed an earlier version on Windows**: the helper files moved into `win/`. Your registration can stay as it is, because `server.py` is in the same place and the variable points to the copy in your Windows folder. Finish or cancel any open task, run `git pull` and `uv sync --locked`, then restart the client.
+**If you installed an earlier version on Windows**: the helper files moved into `win/`. Your registration can stay as it is, because `server.py` is in the same place and the variable points to the copy in your Windows folder. Finish or cancel any open task, follow the [versioned update procedure](PILOT.md#update-or-roll-back), copy all seven Windows files again, then restart the client.
 
 ## Tools
 

@@ -129,7 +129,8 @@ public class SkydiveNativeWindows {
         $inputElement = $inputFields[0]
         if ($inputElement.Current.HelpText -notlike '*Enter to share your screen and send*') { throw 'Skydive input submission contract changed.' }
         $value = $inputElement.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        if ($value.Current.IsReadOnly -or -not [string]::IsNullOrEmpty($value.Current.Value)) { throw 'Existing or read-only Skydive draft preserved.' }
+        if ($value.Current.IsReadOnly) { throw 'Skydive input is read-only; nothing was typed or submitted.' }
+        if (-not [string]::IsNullOrEmpty($value.Current.Value)) { throw ('Existing Skydive draft preserved (' + $value.Current.Value.Length + ' UTF-16 units); nothing was typed or submitted. Clear it manually before a new task.') }
         $inputElement.SetFocus()
         $value.SetValue($prompt)
         Start-Sleep -Milliseconds 150
