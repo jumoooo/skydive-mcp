@@ -88,6 +88,7 @@ New-TestSession
 $script:session.pid=42; $script:session.started=$script:clock.ToString('o'); $script:session.path='C:\Expected\Skydive.exe'
 $script:fakeApp=[pscustomobject]@{Id=42;ProcessName='Skydive';StartTime=$script:clock;Path=$script:session.path}
 function Get-Process { return $script:fakeApp }
+function Get-SkydiveImagePath([int]$processId) { return $script:fakeApp.Path }
 Assert ((Get-OwnedApp).Id -eq 42) 'Matching identity should resolve.'
 $script:fakeApp.StartTime=$script:clock.AddSeconds(1)
 $rejected=$false

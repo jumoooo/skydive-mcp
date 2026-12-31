@@ -8,7 +8,7 @@ WSL에서 실행하는 Claude Code나 Codex가 Windows의 Skydive 앱에 작업�
 Windows UI Automation으로 실제 앱을 조작하며, 이미 로그인해 둔 ChatGPT/Skydive 세션을 그대로 사용합니다.
 비공식 프로젝트입니다. OpenAI와 관련이 없으며 공식 Skydive API를 사용하지 않습니다.
 
-> **Windows 시험판 v0.2.0-rc.1:** 팀원에게 전달할 때는 [팀 시험판 안내](../PILOT.ko.md)의 설치·확인·복구 절차부터 읽어 주세요.
+> **Windows 시험판 v0.2.0-rc.2:** 팀원에게 전달할 때는 [팀 시험판 안내](../PILOT.ko.md)의 설치·확인·복구 절차부터 읽어 주세요.
 
 ## 이 MCP의 목적
 
@@ -71,7 +71,7 @@ PC 한 대에서 몇 번 측정했을 때 짧은 메모장 작업은 34~93초, P
 ### 1. 코드와 의존성 받기
 
 ```bash
-git clone --branch v0.2.0-rc.1 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
+git clone --branch v0.2.0-rc.2 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
 cd ~/skydive-mcp
 uv sync --locked
 ```
@@ -134,7 +134,7 @@ Claude Code나 Codex를 다시 시작하고 `skydive_status`를 호출해 달라
 ```bash
 cd ~/skydive-mcp
 git fetch --tags origin
-git switch --detach v0.2.0-rc.1
+git switch --detach v0.2.0-rc.2
 uv sync --locked
 ```
 

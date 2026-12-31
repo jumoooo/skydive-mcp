@@ -8,7 +8,7 @@ This is an unofficial project. It is not affiliated with OpenAI and does not use
 
 > **Mac support is experimental.** It has never been run on a real Mac with Skydive. Only automated tests with simulated desktop actions have been run. Expect it to need fixes.
 
-> **Windows pilot v0.2.0-rc.1:** [Team installation, acceptance and recovery](PILOT.md). Limited supervised testing; see [validation evidence](VALIDATION.md).
+> **Windows pilot v0.2.0-rc.2:** [Team installation, acceptance and recovery](PILOT.md). Limited supervised testing; see [validation evidence](VALIDATION.md).
 
 | Platform | Status | Setup |
 |---|---|---|
@@ -63,7 +63,7 @@ In a few runs on one Windows PC, a short Notepad task took 34 to 93 seconds, and
 Get the code and its dependencies, then follow the guide for your computer. On Windows, run this in WSL.
 
 ```bash
-git clone --branch v0.2.0-rc.1 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
+git clone --branch v0.2.0-rc.2 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
 cd ~/skydive-mcp
 uv sync --locked
 ```

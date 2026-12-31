@@ -8,7 +8,7 @@ A local MCP server that lets Claude Code or Codex, running in WSL, hand one task
 It drives the real app through Windows UI Automation and uses the ChatGPT/Skydive session you are already signed in to.
 This is an unofficial project. It is not affiliated with OpenAI and does not use an official Skydive API.
 
-> **Windows pilot v0.2.0-rc.1:** Start with the [team pilot guide](../PILOT.md) for acceptance, data handling and recovery.
+> **Windows pilot v0.2.0-rc.2:** Start with the [team pilot guide](../PILOT.md) for acceptance, data handling and recovery.
 
 ## What it is for
 
@@ -71,7 +71,7 @@ Run every command in a WSL terminal. Replace `YOUR_WSL_USER` and `YOUR_WINDOWS_U
 ### 1. Get the code and its dependencies
 
 ```bash
-git clone --branch v0.2.0-rc.1 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
+git clone --branch v0.2.0-rc.2 https://github.com/jumoooo/skydive-mcp.git ~/skydive-mcp
 cd ~/skydive-mcp
 uv sync --locked
 ```
@@ -134,7 +134,7 @@ Finish or cancel any open task first. Then run the commands below, repeat step 2
 ```bash
 cd ~/skydive-mcp
 git fetch --tags origin
-git switch --detach v0.2.0-rc.1
+git switch --detach v0.2.0-rc.2
 uv sync --locked
 ```
 
